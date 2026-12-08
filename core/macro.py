@@ -8,6 +8,7 @@ import time
 from . import config as C
 from . import natro, webhook
 from .inputs import BTN_LEFT, code_of
+from .bosses import BossManager
 from .quests import QuestManager
 from .screen import BagMeter
 from .vision import Vision, find, template
@@ -19,6 +20,10 @@ class StopMacro(Exception):
 
 class GatherInterrupt(Exception):
     pass
+
+
+class CannonFailed(Exception):
+    """Le bouton du canon reste introuvable : on passe à pied au lieu d'arrêter la macro."""
 
 
 SEND_RE = re.compile(r"\{([^}]+)\}|([\^!+#]?)([^{}])")
@@ -57,6 +62,7 @@ class Engine(threading.Thread):
         self.warned = set()
         self.just_converted = False
         self.quests = QuestManager(self)
+        self.bosses = BossManager(self)
         self.wait_for_game = wait_for_game
 
     # =============================================================== contrôle
@@ -222,6 +228,8 @@ class Engine(threading.Thread):
     def natro_vars(self, extra=None):
         k = self.cfg["keys"]
         method = self.cfg["move_method"]
+        if method.lower() == "cannon" and getattr(self, "cannon_failed", False):
+            method = "Walk"
         if method.lower() == "cannon" and not self.vision.available():
             self.warn_once("cannon", "The “Cannon” method needs screen capture: walking instead.")
             method = "Walk"
@@ -315,7 +323,14 @@ class Engine(threading.Thread):
             return False
         ctx = natro.NatroCtx(self, self.natro_vars(extra))
         try:
-            fn(ctx)
+            try:
+                fn(ctx)
+            except CannonFailed:
+                self.cannon_failed = True
+                self.log("[!] The cannon wasn't found 4 times in a row: walking instead for the rest of "
+                         "this session (see settings/debug_cannon.png).")
+                self.reset_character(convert=False)
+                fn(natro.NatroCtx(self, self.natro_vars(extra)))
         finally:
             for a in ("forward", "back", "left", "right", "jump", "interact", "shift"):
                 c = self.key(a)
@@ -361,7 +376,7 @@ class Engine(threading.Thread):
 
     def goto_cannon(self, ctx):
         """nm_gotoCannon : avance jusqu'à voir le bouton du canon."""
-        for attempt in range(10):
+        for attempt in range(4):
             self.kb.down(self.key("jump"))
             self.kb.down(self.key("right"))
             self.wait(0.1)
@@ -391,9 +406,10 @@ class Engine(threading.Thread):
                         return
                     self.nm_walk(1.5, "left")
             self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
+            self.debug_shot("cannon")
             self.reset_character(convert=False)
             ctx.nm_gotoramp()
-        raise StopMacro()
+        raise CannonFailed()
 
     def detect_spawn(self):
         self.send_keys(f"{{{self.k('rot_down')} 11}}{{{self.k('rot_up')} 5}}")
@@ -415,6 +431,31 @@ class Engine(threading.Thread):
         return ok
 
     def set_hive_camera_direction(self, rotations=4):
+        """Caméra dos à la ruche : d'abord par le mur de ruches (marche sous Sober), sinon comme Natro."""
+        if self.face_away_from_hives():
+            return True
+        return self.set_hive_camera_direction_natro(rotations)
+
+    def face_away_from_hives(self):
+        """Tour complet par huitièmes : la direction avec le plus de « nid d'abeille » est le mur de
+        ruches. On s'y tourne puis on fait demi-tour."""
+        scores = []
+        for _ in range(8):
+            self.wait(0.3 + self.cfg["key_delay"] / 1000)
+            f = self.frame()
+            scores.append(self.vision.honeycomb(f) if f is not None else 0.0)
+            self.send_keys(f"{{{self.k('rot_right')}}}")
+        best = max(range(8), key=lambda i: scores[i])
+        if scores[best] < 0.06 or scores[best] < 2 * sorted(scores)[len(scores) // 2]:
+            self.log(f"Hive wall not clear enough (best {scores[best]:.0%}), trying Natro's method.")
+            return False
+        turn = (best + 4) % 8                    # après 8 crans on est revenu au départ
+        if turn:
+            self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
+        self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
+        return True
+
+    def set_hive_camera_direction_natro(self, rotations=4):
         if self.hive_down:
             self.tap("rot_down")
         maxindex = int(8 / rotations * 2)
@@ -442,9 +483,26 @@ class Engine(threading.Thread):
         """Échap + R + Entrée, sans réorienter la caméra (comme nm_claimHiveSlot)."""
         self.set_shift_lock(False)
         self.kb.release_all()
-        self.send_keys(f"{{{self.k('menu')}}}{{{self.k('reset')}}}{{{self.k('confirm')}}}",
-                       250 + self.cfg["key_delay"])
-        self.wait(float(self.cfg["respawn_delay"]))
+        self.press_reset()
+
+    def press_reset(self):
+        """Échap, R, Entrée, puis attente du respawn. Sous Sober le menu s'ouvre avec une
+        animation : on laisse plus de temps entre les touches, et si le menu est resté
+        ouvert (touches perdues), on le ferme et on recommence."""
+        kd = (250 + self.cfg["key_delay"]) / 1000
+        for attempt in range(3):
+            self.tap("menu", 0.05)
+            self.wait(kd + 0.35)
+            self.tap("reset", 0.05)
+            self.wait(kd + 0.25)
+            self.tap("confirm", 0.05)
+            self.wait(float(self.cfg["respawn_delay"]))
+            f = self.frame() if self.vision.available() else None
+            if f is None or not self.vision.esc_menu(f):
+                return
+            self.log("[!] The Roblox menu stayed open after the reset: closing it and trying again.")
+            self.tap("menu", 0.05)
+            self.wait(1)
 
     def claim_prompt(self):
         """Bouton « Claim Hive » (E) visible en haut de l'écran ?"""
@@ -459,7 +517,7 @@ class Engine(threading.Thread):
         """Après un reset : à sa ruche = on a une ruche ; au point de départ commun = pas de ruche."""
         self.raw_reset()
         f = self.frame()
-        if f is None or self.vision.at_hive_colhey(f):
+        if f is None or self.vision.at_hive(f):
             return True
         return not self.detect_spawn()
 
@@ -507,11 +565,9 @@ class Engine(threading.Thread):
         """nm_Reset : Échap + R + Entrée, attente, orientation de la caméra (+ conversion)."""
         self.set_shift_lock(False)
         self.kb.release_all()
-        kd = 250 + self.cfg["key_delay"]
         for attempt in range(3):
             self.log("Resetting character.")
-            self.send_keys(f"{{{self.k('menu')}}}{{{self.k('reset')}}}{{{self.k('confirm')}}}", kd)
-            self.wait(float(self.cfg["respawn_delay"]))
+            self.press_reset()
             if not self.vision.available():
                 rot = int(self.cfg.get("blind_reset_rotation", 0))
                 if rot:
@@ -525,7 +581,7 @@ class Engine(threading.Thread):
             f = self.frame()
             mode = self.cfg.get("spawn_mode", "auto")
             spawn = (mode == "spawn") or (mode == "auto" and f is not None
-                                           and not self.vision.at_hive_colhey(f) and self.detect_spawn())
+                                           and not self.vision.at_hive(f) and self.detect_spawn())
             if spawn:
                 self.send_keys(f"{{{self.k('zoom_out')} 8}}")
                 self.walk_slot_move()
@@ -681,6 +737,8 @@ class Engine(threading.Thread):
             self.hotbar_tick()
             if self.clock - start >= limit:
                 return "Time's up"
+            if self.bosses.mondo_due():
+                return "Mondo Chick is out"
             pct = self.bag_percent()
             if pct is not None and pct >= pack - 2:
                 return f"Bag at {pct} %"
@@ -943,7 +1001,10 @@ class Engine(threading.Thread):
         webhook.send(self.cfg.get("webhook_url"), "🐝 Natrux started.")
         while True:
             for slot in slots:
+                if self.bosses.mondo_due():
+                    self.bosses.mondo()
                 self.do_collects()
+                self.bosses.run_due()
                 self.do_boosters()
                 self.gather(self.quests.next_slot() or slot)
                 self.cycles += 1
@@ -963,6 +1024,9 @@ class Engine(threading.Thread):
         except StopMacro:
             pass
         except Exception as exc:  # noqa: BLE001
+            if type(exc).__name__ in ("ConnectionClosedError", "BrokenPipeError", "ConnectionResetError"):
+                self.log("The game screen was closed (gamescope stopped): macro stopped.")
+                return
             import traceback
             self.log(f"Error: {exc}")
             self.log(traceback.format_exc(limit=3))

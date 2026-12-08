@@ -69,6 +69,14 @@ def _defaults():
         "click_interval_ms": 60,
         "use_custom_paths": True,
         "auto_claim_hive": True,
+        # --- boss (comme Natro) ---
+        "bosses": {bid: {"enabled": False, "last": 0} for bid in ("king_beetle", "stump_snail", "coco_crab")},
+        "snail_mins": 10,              # temps de combat par essai (0 = jusqu'à la mort)
+        "mondo": "Off",                # Off / Buff / Kill
+        "mondo_loot": "Random",        # Left / Right / Random / Ignore
+        "mondo_secs": 120,
+        "mondo_last": 0,
+        "boss_kills": 0,
         # --- quêtes (Black Bear, Polar Bear, Bucko Bee, Riley Bee) ---
         "quests": {g: {"enabled": False, "progress": "", "last": 0}
                    for g in ("polar", "black", "bucko", "riley")},
@@ -168,7 +176,7 @@ def load():
 
 # ---- import / export ----
 PERSONAL_KEYS = ("webhook_url", "private_server")       # jamais exportés sans le demander
-RUNTIME_KEYS = ("collect_last", "mob_last", "quests_done", "version")
+RUNTIME_KEYS = ("collect_last", "mob_last", "quests_done", "version", "mondo_last", "boss_kills")
 
 
 def export_data(cfg, include_personal=False):
@@ -179,7 +187,7 @@ def export_data(cfg, include_personal=False):
     if not include_personal:
         for k in PERSONAL_KEYS:
             data.pop(k, None)
-    for group in ("collects", "boosters"):
+    for group in ("collects", "boosters", "bosses"):
         for v in data.get(group, {}).values():
             if isinstance(v, dict):
                 v.pop("last", None)

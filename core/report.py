@@ -1,0 +1,171 @@
+"""Statistiques de la session, lecture du miel à l'écran et graphique du miel par heure
+(pour les messages Discord)."""
+import io
+import re
+import shutil
+import subprocess
+import time
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover
+    np = None
+
+_HONEY_RE = re.compile(r"^\d{1,3}(,\d{3})*$")
+
+
+def fmt(n):
+    """54719419908963 -> « 54.72T »"""
+    if n is None:
+        return "—"
+    n = float(n)
+    for unit, v in (("Q", 1e15), ("T", 1e12), ("B", 1e9), ("M", 1e6), ("K", 1e3)):
+        if abs(n) >= v:
+            return f"{n / v:.2f}{unit}"
+    return f"{n:.0f}"
+
+
+def duration(s):
+    s = int(s)
+    return f"{s // 3600}h{s // 60 % 60:02d}" if s >= 3600 else f"{s // 60} min"
+
+
+# ---------------------------------------------------------------- lecture du miel
+def ocr_available():
+    return shutil.which("tesseract") is not None and np is not None
+
+
+def _ocr(img):
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    try:
+        p = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "7",
+                            "-c", "tessedit_char_whitelist=0123456789,",
+                            "-c", "load_system_dawg=0", "-c", "load_freq_dawg=0"],
+                           input=buf.getvalue(), capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return p.stdout.decode(errors="ignore").strip().replace(" ", "")
+
+
+def read_honey(img):
+    """Nombre de miel affiché en haut de l'écran (barre « Honey »), ou None si la lecture est douteuse.
+    Deux réglages de lecture doivent donner le même nombre, au bon format (groupes de 3 chiffres)."""
+    if not ocr_available() or img is None:
+        return None
+    W = img.size[0]
+    c = W // 2
+    crop = np.asarray(img.convert("RGB").crop((c - 245, 22, c - 10, 58))).astype(int)
+    yellow = np.clip((crop[..., 0] + crop[..., 1]) / 2 - crop[..., 2], 0, 255)   # texte jaune du miel
+    reads = []
+    for thr in (60, 80):
+        m = Image.fromarray(np.where(yellow > thr, 0, 255).astype("uint8"))
+        m = m.resize((m.width * 4, m.height * 4), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1))
+        reads.append(_ocr(m.point(lambda v: 0 if v < 128 else 255)))
+    if reads[0] and reads[0] == reads[1] and _HONEY_RE.match(reads[0]):
+        return int(reads[0].replace(",", ""))
+    return None
+
+
+# ---------------------------------------------------------------- statistiques
+class Stats:
+    def __init__(self):
+        self.start = time.time()
+        self.cycles = 0
+        self.quests = 0
+        self.collects = 0
+        self.field_time = {}            # champ -> secondes
+        self.honey = []                 # [(temps, miel)]
+        self.last_report = self.start
+
+    def add_honey(self, value):
+        if value is None:
+            return
+        if self.honey and value < self.honey[-1][1] * 0.5:     # lecture aberrante
+            return
+        self.honey.append((time.time(), value))
+
+    @property
+    def gained(self):
+        return self.honey[-1][1] - self.honey[0][1] if len(self.honey) >= 2 else None
+
+    def per_hour(self):
+        """Miel gagné pendant chaque heure de la session : [(n° d'heure, gain)]."""
+        if len(self.honey) < 2:
+            return []
+        out = []
+        t0 = self.start
+        hours = int((self.honey[-1][0] - t0) // 3600) + 1
+        for h in range(hours):
+            a, b = t0 + h * 3600, t0 + (h + 1) * 3600
+            pts = [v for t, v in self.honey if a <= t < b]
+            before = [v for t, v in self.honey if t < a]
+            first = before[-1] if before else (pts[0] if pts else None)
+            if pts and first is not None:
+                out.append((h + 1, max(pts[-1] - first, 0)))
+        return out
+
+    def fields_text(self):
+        if not self.field_time:
+            return "—"
+        top = sorted(self.field_time.items(), key=lambda kv: -kv[1])[:5]
+        return "\n".join(f"{f}: {duration(s)}" for f, s in top)
+
+
+# ---------------------------------------------------------------- graphique
+def _font(size):
+    for path in ("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                 "/usr/share/fonts/google-noto/NotoSans-Bold.ttf"):
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def honey_chart(stats):
+    """PNG (octets) : barres du miel gagné par heure. None s'il n'y a pas encore de données."""
+    data = stats.per_hour()
+    if not data:
+        return None
+    W, H = 900, 420
+    pad_l, pad_r, pad_t, pad_b = 90, 30, 60, 60
+    img = Image.new("RGB", (W, H), (32, 32, 39))
+    d = ImageDraw.Draw(img)
+    d.text((pad_l, 18), "Honey gained per hour", font=_font(22), fill=(241, 241, 244))
+    top = max(v for _, v in data) or 1
+    ch, cw = H - pad_t - pad_b, W - pad_l - pad_r
+    for i in range(5):                                   # lignes de repère
+        y = pad_t + ch - ch * i / 4
+        d.line([(pad_l, y), (W - pad_r, y)], fill=(48, 48, 58), width=1)
+        d.text((10, y - 8), fmt(top * i / 4), font=_font(14), fill=(141, 141, 154))
+    n = len(data)
+    slot = cw / max(n, 1)
+    bw = min(70, slot * 0.6)
+    for i, (h, v) in enumerate(data):
+        x = pad_l + slot * i + (slot - bw) / 2
+        y = pad_t + ch - ch * v / top
+        d.rounded_rectangle([x, y, x + bw, pad_t + ch], radius=6, fill=(245, 179, 1))
+        d.text((x + bw / 2, y - 18), fmt(v), font=_font(14), fill=(241, 241, 244), anchor="mt")
+        d.text((x + bw / 2, pad_t + ch + 10), f"Hour {h}", font=_font(14), fill=(141, 141, 154), anchor="mt")
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def png(img, max_w=1280):
+    """Capture d'écran -> PNG (octets), réduite si besoin."""
+    if img is None:
+        return None
+    img = img.convert("RGB")
+    if img.width > max_w:
+        img = img.resize((max_w, round(img.height * max_w / img.width)))
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return buf.getvalue()

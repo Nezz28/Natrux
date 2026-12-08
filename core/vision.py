@@ -25,8 +25,10 @@ def _rgb(c):
 
 
 class Template:
-    def __init__(self, name):
-        im = Image.open(os.path.join(IMG_DIR, name + ".png")).convert("RGBA")
+    def __init__(self, name, im=None):
+        if im is None:
+            im = Image.open(os.path.join(IMG_DIR, name + ".png"))
+        im = im.convert("RGBA")
         a = np.asarray(im).astype(np.int16)
         self.h, self.w = a.shape[:2]
         ys, xs = np.nonzero(a[:, :, 3] >= 128)
@@ -45,6 +47,64 @@ def template(name):
     if name not in _TEMPLATES:
         _TEMPLATES[name] = Template(name)
     return _TEMPLATES[name]
+
+
+def template_scaled(name, scale):
+    """Modèle agrandi (l'interface de Roblox est plus grande sous Sober que sous Windows)."""
+    key = (name, round(scale, 2))
+    if key not in _TEMPLATES:
+        im = Image.open(os.path.join(IMG_DIR, name + ".png")).convert("RGBA")
+        if key[1] != 1:
+            im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))),
+                           Image.BILINEAR)
+        _TEMPLATES[key] = Template(name, im)
+    return _TEMPLATES[key]
+
+
+def find_any_scale(hay, name, variation, scales=(1, 1.25, 1.5, 1.75, 2)):
+    for s in scales:
+        pos = find(hay, template_scaled(name, s), variation)
+        if pos is not None:
+            return pos
+    return None
+
+
+# Barres de vie des monstres (nm_HealthDetection de Natro) : vert = vie, rouge foncé = dégâts
+HP_GREEN = (0x1f, 0xe7, 0x44)
+HP_RED = (0x6b, 0x13, 0x1a)
+
+
+def health_bars(f, right_half=False, tol=18):
+    """Barres de vie à l'écran → liste de pourcentages (100.0 = pas encore touché)."""
+    H, W = f.shape[:2]
+    x0 = W // 2 if right_half else 0
+    a = f[:, x0:, :3].astype(np.int16)
+    g = np.all(np.abs(a - np.array(HP_GREEN, dtype=np.int16)) <= tol, axis=2)
+    r = np.all(np.abs(a - np.array(HP_RED, dtype=np.int16)) <= tol, axis=2)
+    m = g | r
+    if H < 4 or not m.any():
+        return []
+    v = m[:-3] & m[1:-2] & m[2:-1] & m[3:]          # au moins 4 pixels de haut, comme Natro
+    gv = g[:-3] & g[1:-2] & g[2:-1] & g[3:]
+    minw = max(8, W // 160)
+    bars, seen = [], []
+    for y in np.nonzero(v.any(axis=1))[0]:
+        row = v[y].astype(np.int8)
+        d = np.diff(np.concatenate(([0], row, [0])))
+        for xs, xe in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]):
+            if not minw <= xe - xs <= W // 3:
+                continue
+            # même barre que sur une ligne juste au-dessus ?
+            same = [i for i, (sx, sy) in enumerate(seen) if abs(xs - sx) <= 3 and 0 < y - sy <= 12]
+            if same:
+                seen[same[0]] = (seen[same[0]][0], y)
+                continue
+            seen.append((int(xs), int(y)))
+            green = int(gv[y, xs:xe].sum())
+            bars.append(round(100.0 * green / int(xe - xs), 2))
+            if len(bars) > 100:
+                return bars
+    return bars
 
 
 def find(hay, tpl, variation, last=False):
@@ -240,6 +300,29 @@ class Vision:
         area = self.sub(f, 0, 0, W, H // 4)
         sconf = W ** 2 // 3200
         return any(count_blocks(area, _rgb(c), 5, limit=sconf) >= sconf for c in SPAWN_COLORS)
+
+    def honeycomb(self, f):
+        """Part de l'écran (60 % du haut) couverte par la couleur « nid d'abeille » des ruches.
+        Marche sous Sober, où les couleurs exactes de Natro ne correspondent pas."""
+        H = f.shape[0]
+        a = f[int(H * 0.05):int(H * 0.65), :, :3]
+        r, g, b = a[..., 0], a[..., 1], a[..., 2]
+        m = (r > 150) & (g > 90) & (g < 215) & (b < 90) & (r - g > 25) & (r - b > 110)
+        return float(m.mean())
+
+    def esc_menu(self, f):
+        """Menu Échap de Roblox ouvert ? Grand panneau sombre au centre, côtés moins sombres
+        (pour ne pas confondre avec un écran de chargement noir)."""
+        H, W = f.shape[:2]
+
+        def dark(x0, x1):
+            p = f[int(H * .30):int(H * .78), int(W * x0):int(W * x1), :3]
+            return float((p.max(axis=2) < 70).mean())
+        return dark(.20, .80) > 0.9 and min(dark(0, .15), dark(.85, 1)) < 0.85
+
+    def at_hive(self, f):
+        """À sa ruche : texte de Natro (Windows) OU bouton « Make Honey » / « Collect Pollen »."""
+        return self.at_hive_colhey(f) or self.confirm_at_hive(f)
 
     def at_hive_colhey(self, f):
         W = f.shape[1]

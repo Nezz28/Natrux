@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.1 — bosses
+
+- **Bosses**, like Natro: Mondo Chick (Buff or Kill, with loot), King Beetle, Stump Snail and
+  Coconut Crab. They are found by their health bar, which also works under Sober.
+- **Beesmas** section on the Collect page (coming soon).
+- **Reset under Sober:** keys are sent more slowly, and if the Roblox menu stays open the
+  macro closes it and tries again.
+- **At the hive under Sober:** the macro also recognizes the "Make Honey" / "Collect Pollen"
+  button, and turns the camera away from the hives by looking for the honeycomb wall.
+- **Cannon:** if it isn't found 4 times, the macro walks instead of stopping.
+- **natro/paths** is now included in the download (v1.0 was missing it).
+- Closing the game screen stops the macro cleanly instead of showing an error.
+
 ## v1.0 — first release
 
 Natrux is a Bee Swarm Simulator macro for Linux (Sober), based on Natro Macro.

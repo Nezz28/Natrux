@@ -28,6 +28,7 @@ from PIL import Image, ImageDraw, ImageTk
 from core import config as C
 from core import natro
 from core import background, pwcapture
+from core import bosses
 from core import quests as Q
 from core.icons import field_icon
 from core.inputs import InputListener, VirtualKeyboard, pretty
@@ -36,7 +37,7 @@ from core.screen import BACKENDS, BagMeter, Screen
 from core.vision import Vision
 
 APP_TITLE = "Natrux"
-APP_VERSION = "1.0"
+APP_VERSION = "1.1"
 APP_AUTHOR = "Nezz27"
 ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.png")
 
@@ -210,7 +211,7 @@ class App:
     PAGES = [
         ("gather", "Gather", "Fields, patterns and sprinklers — Natro settings"),
         ("hive", "Hive", "Hive slot, movement, gear"),
-        ("collect", "Collect", "Clock, dispensers, boosters and hotbar items"),
+        ("collect", "Collect", "Clock, dispensers, boosters, bosses and hotbar items"),
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
         ("paths", "Paths", "Built-in Natro paths and custom paths"),
         ("settings", "Settings", "General, detection, background mode, log and about"),
@@ -680,11 +681,14 @@ class App:
             self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
             label(tile, name, 13, TEXT, True).pack(side="left", padx=(0, 12))
 
+        self._bosses_card(page)
+        self._beesmas_card(page)
+
         self.collect_card = Card(page, "My collectibles (recorded paths)", (
             "For something Natro doesn't handle: record the path from your hive and press E "
             "once you get there, while recording."))
         self.collect_card.pack(fill="x", padx=12, pady=6)
-        self.collect_rows = ctk.CTkFrame(self.collect_card.body, fg_color="transparent")
+        self.collect_rows = ctk.CTkFrame(self.collect_card.body, fg_color="transparent", height=1)
         self.collect_rows.pack(fill="x")
         self._fill_collects()
         add = ctk.CTkFrame(self.collect_card.body, fg_color="transparent")
@@ -694,6 +698,63 @@ class App:
                                         border_color=BORDER, text_color=TEXT)
         self.new_collect.pack(side="left")
         small_button(add, "+ Add", self._add_collect, primary=True).pack(side="left", padx=8)
+
+    def _bosses_card(self, page):
+        card = Card(page, "Bosses", (
+            "Like Natro. The macro finds bosses by their health bar, so this needs screen detection. "
+            "Amulet choices (King Beetle, Shell) are left for you."))
+        card.pack(fill="x", padx=12, pady=6)
+        body = card.body
+        mondo = ctk.CTkFrame(body, fg_color=CARD_2, corner_radius=10)
+        mondo.pack(fill="x", pady=4)
+        top = ctk.CTkFrame(mondo, fg_color="transparent")
+        top.pack(fill="x", padx=12, pady=(10, 4))
+        label(top, "Mondo Chick", 13, TEXT, True).pack(side="left")
+        label(top, "every hour, first 14 min · Mountain Top", 12).pack(side="right")
+        row = ctk.CTkFrame(mondo, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=(0, 10))
+        self.segmented(row, self.cfg, "mondo", bosses.MONDO_MODES).pack(side="left")
+        label(row, "Loot", 12).pack(side="left", padx=(16, 6))
+        self.segmented(row, self.cfg, "mondo_loot", bosses.MONDO_LOOT).pack(side="left")
+        label(mondo, "Buff = stay 2 min for the Mondo buff. Kill = fight it, then pick up the loot.",
+              11).pack(anchor="w", padx=12, pady=(0, 10))
+
+        grid = ctk.CTkFrame(body, fg_color="transparent")
+        grid.pack(fill="x")
+        for c in range(3):
+            grid.grid_columnconfigure(c, weight=1, uniform="b")
+        when = {"king_beetle": "every 24 h", "stump_snail": "every 4 days", "coco_crab": "every 36 h"}
+        for i, (bid, name, _) in enumerate(bosses.BOSSES):
+            st = self.cfg["bosses"].setdefault(bid, {"enabled": False, "last": 0})
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=10)
+            tile.grid(row=0, column=i, sticky="nsew", padx=4, pady=4)
+            line = ctk.CTkFrame(tile, fg_color="transparent")
+            line.pack(fill="x", padx=(12, 8), pady=(10, 0))
+            self.switch(line, st, "enabled", "").pack(side="left", padx=(0, 4))
+            label(line, name, 13, TEXT, True).pack(side="left")
+            label(tile, when[bid], 12).pack(anchor="w", padx=14, pady=(2, 10))
+            if bid == "stump_snail":
+                r = ctk.CTkFrame(tile, fg_color="transparent")
+                r.pack(anchor="w", padx=12, pady=(0, 10))
+                label(r, "Fight", 12).pack(side="left", padx=(0, 6))
+                self.stepper(r, self.cfg, "snail_mins", 0, 240, 5, int, 48, bg=BG).pack(side="left")
+                label(r, "min / try", 11).pack(side="left", padx=6)
+                label(tile, "0 = until it's dead", 11).pack(anchor="w", padx=14, pady=(0, 10))
+
+    def _beesmas_card(self, page):
+        card = Card(page, "Beesmas", "Coming soon: the macro will do the Beesmas collectibles like Natro.")
+        card.pack(fill="x", padx=12, pady=6)
+        grid = card.body
+        for c in range(3):
+            grid.grid_columnconfigure(c, weight=1, uniform="x")
+        items = ["Stockings", "Beesmas Feast", "Gingerbread House", "Snow Machine", "Candles",
+                 "Samovar", "Lid Art", "Gummy Beacon", "Honey Wreath", "Winter Memory Match",
+                 "Robo Bear Party"]
+        for i, name in enumerate(items):
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=10)
+            tile.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
+            label(tile, name, 12, MUTED, True).pack(side="left", padx=12, pady=8)
+            label(tile, "soon", 11, HONEY).pack(side="right", padx=10)
 
     def _fill_collects(self):
         for w in self.collect_rows.winfo_children():
@@ -1255,6 +1316,9 @@ class App:
     def open_settings(self, tab):
         self.show_page("settings")
         self.settings_tabs.set(tab)
+        # CTkTabview masque les autres onglets 100 ms après un changement : si deux changements
+        # se suivent de près, il peut masquer le bon. On ré-affiche l'onglet voulu juste après.
+        self.root.after(160, lambda: self.settings_tabs.set(tab))
 
     def detect_key(self, action):
         self.log(f"Press the key you use in the game for “{C.KEY_LABELS[action]}”…")
@@ -1270,8 +1334,11 @@ class App:
                                                "(Settings → Background).",
                                     text_color=MUTED, font=font(12), height=48)
         self.preview.pack(padx=12, pady=8)
+        self.preview_img = tk.Label(card, bg=CARD, bd=0, highlightthickness=0)   # image du jeu
+        self._preview_photo = None
         self._preview_busy = False
         self._preview_on = False
+        self._preview_errors = set()
         box = ctk.CTkTextbox(page, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER,
                              text_color=TEXT, font=ctk.CTkFont(family="DejaVu Sans Mono", size=12),
                              wrap="word")
@@ -1321,26 +1388,45 @@ class App:
             self._preview_busy = True
 
             def worker():
+                img, err = None, None
                 try:
-                    img = s.capture.grab()
+                    img = s.capture.grab().convert("RGB")
                     img.thumbnail((640, 360))
-                except Exception:  # noqa: BLE001
-                    img = None
-                self.q.put(("call", lambda: self._show_preview(img)))
+                except Exception as exc:  # noqa: BLE001
+                    err = f"{type(exc).__name__}: {exc}"
+                self.q.put(("call", lambda: self._show_preview(img, err)))
             threading.Thread(target=worker, daemon=True).start()
         elif not s.ready and self._preview_on:
             self._preview_on = False
-            self.preview.configure(image=None, text="The live game view appears here in background mode "
-                                                    "(Settings → Background).", height=48)
+            self.preview_img.pack_forget()
+            self.preview.pack(padx=12, pady=8)
         self.root.after(1000, self._preview_tick)
 
-    def _show_preview(self, img):
+    def _preview_error(self, err):
+        if err not in self._preview_errors:          # chaque erreur une seule fois dans le Log
+            self._preview_errors.add(err)
+            self.log(f"[!] Live game view: {err}")
+
+    def _show_preview(self, img, err=None):
         self._preview_busy = False
+        if err:
+            self._preview_error(err)
+            return
         if img is None or not background.session().ready:
             return
-        self._preview_img = ctk.CTkImage(img, size=img.size)
-        self.preview.configure(image=self._preview_img, text="", height=img.size[1])
-        self._preview_on = True
+        try:
+            photo = self._preview_photo
+            if photo is None or (photo.width(), photo.height()) != img.size:
+                self._preview_photo = ImageTk.PhotoImage(img)
+                self.preview_img.configure(image=self._preview_photo)
+            else:
+                photo.paste(img)                    # mise à jour sur place, sans rien recréer
+            if not self._preview_on:
+                self.preview.pack_forget()
+                self.preview_img.pack(padx=12, pady=8)
+                self._preview_on = True
+        except Exception as exc:  # noqa: BLE001
+            self._preview_error(f"{type(exc).__name__}: {exc}")
 
     # ---------------- trajets ----------------
     def refresh_paths(self):
@@ -1681,6 +1767,16 @@ class App:
         self.root.after(250, self._poll)
 
     def _append_log(self, msg):
+        # copie dans settings/natrux.log (recommencé à chaque lancement) pour comprendre un problème
+        try:
+            if not hasattr(self, "_log_file"):
+                os.makedirs(C.SETTINGS_DIR, exist_ok=True)
+                self._log_file = open(os.path.join(C.SETTINGS_DIR, "natrux.log"), "w", encoding="utf-8")
+                self._log_file.write(f"Natrux v{APP_VERSION} — {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+            self._log_file.write(time.strftime("%H:%M:%S  ") + msg + "\n")
+            self._log_file.flush()
+        except OSError:
+            pass
         self.log_box.configure(state="normal")
         self.log_box.insert("end", time.strftime("%H:%M:%S  "), "time")
         self.log_box.insert("end", msg + "\n", "warn" if msg.startswith("[!]") else None)

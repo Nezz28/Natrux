@@ -115,6 +115,20 @@ it gathers in that monster's field so your bees fight it.
 To click in the game menus, the macro uses a virtual pointer (like a tablet). It works best
 with Roblox in fullscreen on your main screen.
 
+## Bosses
+
+Collect page → **Bosses**, with Natro's paths and dodging moves:
+
+- **Mondo Chick** (every hour, during the first 14 minutes): *Buff* stays 2 minutes for the
+  Mondo buff, *Kill* fights it and then picks up the loot (left, right, random or not at all).
+- **King Beetle** (every 24 h), **Stump Snail** (every 4 days, fought for 10 minutes per try
+  by default) and **Coconut Crab** (every 36 h).
+
+The macro finds a boss by its health bar, so this needs screen detection. If a boss isn't
+there, it tries again 2 hours later. Amulet choices (King Beetle, Shell) are left for you.
+
+**Beesmas** collectibles are coming soon.
+
 ## Custom paths
 
 If a Natro path doesn't work for you (Sober can behave a bit differently from Roblox on
