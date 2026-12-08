@@ -141,11 +141,115 @@ def _custom(field):
     return None
 
 
+ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+GAME_DIR = os.path.join(ASSETS, "game")
+_GAME_CACHE = {}
+
+# Images du jeu que tu as téléchargées (decals Roblox, nommées « … [numéro].png ») : Natrux les
+# reconnaît à leur numéro, où que tu les aies rangées dans assets/. Seuls les numéros sont dans
+# le code ; les images restent sur ton PC.
+ASSET_IDS = {
+    # champs
+    "Bamboo": 3751022507, "Blue Flower": 3751023154, "Cactus": 3751023295, "Clover": 3751023400,
+    "Coconut": 3751023560, "Dandelion": 3751023703, "Mushroom": 3751023843, "Pepper": 3751023951,
+    "Pineapple": 3751024066, "Pine Tree": 3751024183, "Pumpkin": 3751024316, "Rose": 3751024507,
+    "Spider": 3751024636, "Strawberry": 3751024763, "Stump": 3751024882, "Sunflower": 3751025004,
+    "Mountain Top": 15617806300,
+    # collectables
+    "Honey Dispenser": 1472108394, "Treat Dispenser": 2028574370, "Blueberry Dispenser": 2028453814,
+    "Strawberry Dispenser": 1952740636, "Coconut Dispenser": 3012679528, "Glue Dispenser": 2504973496,
+    "Royal Jelly Dispenser": 1471854120, "Ant Pass": 2060626836, "Robo Pass": 17047440814,
+    # boosters
+    "Blue Field Booster": 1442863427, "Red Field Booster": 1442859169, "Mountain Top Booster": 3877732891,
+    # boss
+    "Stump Snail": 15460476476, "Mondo Chick": 4866023963,
+    # quêtes
+    "Polar Bear": 15460484122, "Black Bear": 4520882173, "Bucko Bee": 1994552302, "Riley Bee": 1994584112,
+    # Beesmas
+    "Honey Wreath": 6077289006, "Stockings": 15618201939, "Gingerbread House": 6077173351,
+    "Snow Machine": 6087907829, "Gummy Beacon": 1838129181,
+    # décor de l'appli
+    "page:gather": 3751025004, "page:hive": 15451172818, "page:collect": 1472108394,
+    "page:boost": 1442863427, "page:quests": 2652424756, "page:beesmas": 6077173351,
+    "page:paths": 3690982809, "honey": 1472108394, "bag": 1436824382,
+}
+_ID_FILES = None
+
+
+def has_game_pictures():
+    """Vrai si tu as mis des images du jeu (pour aligner les listes où certaines manquent)."""
+    _by_id(0)
+    return bool(_ID_FILES) or (os.path.isdir(GAME_DIR) and bool(os.listdir(GAME_DIR)))
+
+
+def _by_id(asset_id):
+    """Fichier « … [asset_id].png » dans assets/ ou ses sous-dossiers game/ et fields/."""
+    global _ID_FILES
+    if _ID_FILES is None:
+        _ID_FILES = {}
+        for folder in (ASSETS, GAME_DIR, os.path.join(ASSETS, "fields")):
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            for fname in names:
+                if "[" in fname and fname.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    num = fname.rsplit("[", 1)[1].split("]", 1)[0]
+                    if num.isdigit():
+                        _ID_FILES.setdefault(int(num), os.path.join(folder, fname))
+    path = _ID_FILES.get(asset_id)
+    if not path:
+        return None
+    try:
+        img = Image.open(path).convert("RGBA")
+    except OSError:
+        return None
+    side = max(img.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+    return square
+
+
+def _find_image(folder, name):
+    """Image de `folder` dont le nom (sans extension) correspond à `name`, en acceptant
+    espaces, « _ », « - » ou rien entre les mots, majuscules ou non."""
+    if not os.path.isdir(folder):
+        return None
+    base = name.lower()
+    want = {base, base.replace(" ", "_"), base.replace(" ", "-"), base.replace(" ", "")}
+    for fname in os.listdir(folder):
+        stem, ext = os.path.splitext(fname)
+        if stem.lower() in want and ext.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            try:
+                img = Image.open(os.path.join(folder, fname)).convert("RGBA")
+            except OSError:
+                return None
+            side = max(img.size)
+            square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+            square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+            return square
+    return None
+
+
+def game_icon(name, size=40):
+    """Ton image du jeu pour `name` (assets/game/<nom>.png), ou None si tu n'en as pas mis.
+    Ces images restent sur ton PC : le dossier n'est jamais publié."""
+    key = (name, size)
+    if key not in _GAME_CACHE:
+        img = _find_image(GAME_DIR, name)
+        if img is None and name in ASSET_IDS:
+            img = _by_id(ASSET_IDS[name])
+        _GAME_CACHE[key] = img.resize((size, size), Image.LANCZOS) if img is not None else None
+    return _GAME_CACHE[key]
+
+
 def field_icon(field, size=64):
     """Image PIL (RGBA) de l'icône du champ (la tienne si elle existe, sinon dessinée)."""
     key = (field, size)
     if key not in _CACHE:
         custom = _custom(field)
+        if custom is None and field in ASSET_IDS:
+            custom = _by_id(ASSET_IDS[field])
         if custom is not None:
             _CACHE[key] = custom.resize((size, size), Image.LANCZOS)
             return _CACHE[key]

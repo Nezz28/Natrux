@@ -4,9 +4,24 @@
 
 - **Ultra modern interface**: menus in a bar at the top, rounded tiles, white pill for the
   selected option, Geist fonts. Start becomes Pause / Stop while the macro runs.
+- **Themes** (Settings → General → Theme): *Ultra modern* (dark) or *Frutiger Aero* (sky blue,
+  white panels, aqua and lime green). Natrux restarts to apply it.
+- **Your own game pictures** (Settings → General → Game images): put Bee Swarm pictures in
+  `assets/fields/` and `assets/game/` and Natrux shows them for fields, collectibles, boosters,
+  bosses and quest givers. These folders are never published.
+- **Game pictures recognised automatically**: decals downloaded into `assets/` (named
+  `… [number].png`) are matched by their number — field badges, dispensers, boosters, Mondo Chick,
+  Stump Snail, quest givers, Beesmas items and a picture next to each page title. Never published.
+- **Switches** redrawn: the knob now sits inside its track.
 - **Gather page in tiles**: your 3 fields (click one to edit it), the live game view, the bag
   as a ring, honey per hour with a small chart, time and cycles, and the selected field's settings.
 - **Honey per hour**: read from the game's honey counter after each cycle (needs `tesseract`).
+- **Drift compensation** per field, like Natro: after each pass of the pattern, the macro walks
+  back to its Supreme Saturator if you drifted away from it.
+- **Walking back from a field**: the macro first goes back to its Supreme Saturator, so Natro's
+  path home starts from inside the field. Keys are held at least 40 ms (quick presses, like E to
+  get into a cannon, could be missed under Sober). If the hive still isn't found, the macro saves
+  where the walk ended in `settings/debug_walkback.png`.
 
 ## v1.1 — bosses
 

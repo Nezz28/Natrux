@@ -40,6 +40,7 @@ def field_slot_from_defaults(field, enabled):
         "sprinkler_dist": int(d.get("distance", 1)),
         "rotate_dir": d.get("camera", "None"),
         "rotate_times": int(d.get("turns", 1)),
+        "drift_comp": bool(d.get("drift", 0)),      # recentrage sur le Supreme Saturator
     }
 
 
@@ -69,6 +70,7 @@ def _defaults():
         "click_interval_ms": 60,
         "use_custom_paths": True,
         "auto_claim_hive": True,
+        "theme": "Ultra modern",       # Ultra modern / Frutiger Aero
         # --- boss (comme Natro) ---
         "bosses": {bid: {"enabled": False, "last": 0} for bid in ("king_beetle", "stump_snail", "coco_crab")},
         "snail_mins": 10,              # temps de combat par essai (0 = jusqu'à la mort)

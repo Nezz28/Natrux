@@ -26,6 +26,7 @@ class CannonFailed(Exception):
     """Le bouton du canon reste introuvable : on passe à pied au lieu d'arrêter la macro."""
 
 
+MIN_HOLD = 0.04          # durée minimale d'appui sur une touche (s)
 SEND_RE = re.compile(r"\{([^}]+)\}|([\^!+#]?)([^{}])")
 
 
@@ -65,6 +66,7 @@ class Engine(threading.Thread):
         self.bosses = BossManager(self)
         self.stats = report.Stats()
         self.wait_for_game = wait_for_game
+        self._down_at = {}
 
     # =============================================================== contrôle
     def stop(self):
@@ -268,17 +270,23 @@ class Engine(threading.Thread):
                     continue
                 if arg == "down":
                     self.kb.down(code)
+                    self._down_at[code] = time.monotonic()
                 elif arg == "up":
+                    # Sous Sober, une touche lâchée moins de ~40 ms après avoir été appuyée peut ne
+                    # pas compter (ex. « {E down}, 10 ms, {E up} » pour monter dans le canon).
+                    held = time.monotonic() - self._down_at.pop(code, 0)
+                    if held < MIN_HOLD:
+                        self.wait(MIN_HOLD - held)
                     self.kb.up(code)
                 else:
                     for _ in range(int(arg) if arg.isdigit() else 1):
-                        self.kb.tap(code, 0.012)
+                        self.kb.tap(code, MIN_HOLD)
                         self.wait(gap)
             else:
                 ch = m.group(3)
                 if ch.strip():
                     try:
-                        self.kb.tap(natro.key_code(ch), 0.012)
+                        self.kb.tap(natro.key_code(ch), MIN_HOLD)
                         self.wait(gap)
                     except KeyError:
                         pass
@@ -754,6 +762,10 @@ class Engine(threading.Thread):
         except OSError:
             pass
         tool = self.cfg.get("tool_mode", "Click")
+        drift = (slot.get("drift_comp") and self.vision.available()
+                 and self.cfg.get("sprinkler_type") == "Supreme" and slot["pattern"] != "Stationary")
+        if slot.get("drift_comp") and self.cfg.get("sprinkler_type") != "Supreme":
+            self.warn_once("drift", "Drift compensation needs the Supreme Saturator (Hive → Sprinkler).")
         try:
             while self.clock - start < limit:
                 if tool == "Hold":
@@ -763,6 +775,8 @@ class Engine(threading.Thread):
                 self.gather_check = None if no_interrupt else check
                 try:
                     self.run_script("pattern", slot["pattern"], extra)
+                    if drift:
+                        self.drift_compensation()
                 finally:
                     self.gather_check = None
                     self.stop_autoclick()
@@ -784,11 +798,72 @@ class Engine(threading.Thread):
             self.send_keys(f"{{{self.k('rot_right' if rot_dir == 'Left' else 'rot_left')} {rot_n}}}")
         self.convert_gather_flag = True
         if slot.get("return_type", "Walk") == "Walk":
+            # le trajet de retour de Natro part du champ : si le motif nous a fait dériver
+            # (ou sortir du champ), on revient d'abord sur l'arroseur
+            if self.cfg.get("sprinkler_type") == "Supreme" and self.vision.available():
+                self.set_phase("Back to the sprinkler")
+                self.drift_compensation()
             self.set_phase("Returning to hive")
             if self.run_script("wf", natro.path_id(field)):
                 self.find_hive_slot()
                 return
         self.reset_character(convert=True)
+
+    def drift_compensation(self):
+        """nm_fieldDriftCompensation de Natro : si le Supreme Saturator n'est plus au milieu de
+        l'écran, on marche vers lui jusqu'à ce qu'il y revienne (6 s au plus). Le joueur reste
+        ainsi au centre de son champ au lieu de dériver au fil des passages du motif."""
+        f = self.frame()
+        if f is None:
+            return
+        H, W = f.shape[:2]
+        left, right, up, down = W / 2.14, W / 1.88, H / 2.14, H / 1.88
+        pos = self.vision.locate_sprinkler(f)
+        if pos is None:
+            return
+        x, y = pos
+        if left <= x <= right and up <= y <= down:
+            return
+        held = {}
+        if x < left:
+            held["h"] = "left"
+        elif x > right:
+            held["h"] = "right"
+        if y < up:
+            held["v"] = "forward"
+        elif y > down:
+            held["v"] = "back"
+        for a in held.values():
+            self.kb.down(self.key(a))
+        t0 = self.clock
+        try:
+            while held and self.clock - t0 < 6:
+                if held.get("h") == "left" and x >= left or held.get("h") == "right" and x <= right:
+                    self.kb.up(self.key(held.pop("h")))
+                if held.get("v") == "forward" and y >= up or held.get("v") == "back" and y <= down:
+                    self.kb.up(self.key(held.pop("v")))
+                if not held:
+                    break
+                self.wait(0.02)
+                f = self.frame()
+                pos = self.vision.locate_sprinkler(f) if f is not None else None
+                if pos is None:                      # perdu de vue : on attend un peu (0,5 s)
+                    for a in held.values():
+                        self.kb.up(self.key(a))
+                    for _ in range(25):
+                        self.wait(0.02)
+                        f = self.frame()
+                        pos = self.vision.locate_sprinkler(f) if f is not None else None
+                        if pos is not None:
+                            break
+                    if pos is None:
+                        return
+                    for a in held.values():
+                        self.kb.down(self.key(a))
+                x, y = pos
+        finally:
+            for a in ("left", "right", "forward", "back"):
+                self.kb.up(self.key(a))
 
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
@@ -803,6 +878,10 @@ class Engine(threading.Thread):
         if f is not None and self.vision.confirm_at_hive(f):
             confirmed = True
         else:
+            try:
+                self._arrival = self.screen.grab()     # où le trajet de retour nous a laissés
+            except Exception:  # noqa: BLE001
+                self._arrival = None
             self.kb.down(self.key("left"))
             try:
                 end = self.clock + 15
@@ -826,6 +905,14 @@ class Engine(threading.Thread):
                     return
                 self.nm_walk(1.5, "right")
         self.log("Hive not found while walking: resetting.")
+        img = getattr(self, "_arrival", None)
+        if img is not None:
+            try:
+                import os
+                img.save(os.path.join(C.SETTINGS_DIR, "debug_walkback.png"))
+                self.log("(saved where the walk back ended: settings/debug_walkback.png)")
+            except Exception:  # noqa: BLE001
+                pass
         self.reset_character(convert=True)
 
     # =============================================================== conversion

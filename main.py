@@ -32,7 +32,7 @@ from core import natro
 from core import background, pwcapture
 from core import bosses
 from core import quests as Q
-from core.icons import field_icon
+from core.icons import GAME_DIR, field_icon, game_icon, has_game_pictures
 from core.inputs import InputListener, VirtualKeyboard, pretty
 from core.macro import Engine
 from core.screen import BACKENDS, BagMeter, Screen
@@ -51,27 +51,33 @@ def app_icon():
     except OSError:
         return hexagon(256, HONEY, ON_HONEY)
 
-# ---------- Palette (Ultra modern) ----------
-BG = "#09090b"
-SIDEBAR = "#131316"
-CARD = "#131316"
-CARD_2 = "#1c1c20"
-BORDER = "#232328"
-BORDER_2 = "#3a3a40"
-HONEY = "#facc15"
-HONEY_HOVER = "#fde047"
-HONEY_DARK = "#3b3210"
-TEXT = "#fafafa"
-MUTED = "#a1a1aa"
-GREEN = "#4ade80"
-GREEN_BG = "#122a1b"
-RED = "#f87171"
-RED_BG = "#2c1515"
-ON_HONEY = "#09090b"
-SEL = "#fafafa"            # option choisie : pastille blanche, texte noir
-SEL_HOVER = "#e4e4e7"
-ON_SEL = "#09090b"
-GOLD_BG = "#3b3210"
+# ---------- Thèmes ----------
+# Chaque thème donne une couleur à chaque rôle. Le thème choisi (Settings → General) est
+# appliqué au démarrage, avant de créer la moindre fenêtre (apply_theme).
+THEMES = {
+    "Ultra modern": dict(
+        BG="#09090b", SIDEBAR="#131316", CARD="#131316", CARD_2="#1c1c20", BORDER="#232328",
+        BORDER_2="#3a3a40", HONEY="#facc15", HONEY_HOVER="#fde047", HONEY_DARK="#3b3210",
+        TEXT="#fafafa", MUTED="#a1a1aa", GREEN="#4ade80", GREEN_BG="#122a1b", RED="#f87171",
+        RED_BG="#2c1515", ON_HONEY="#09090b", SEL="#fafafa", SEL_HOVER="#e4e4e7", ON_SEL="#09090b",
+        GOLD_BG="#3b3210", START="#facc15", START_HOVER="#fde047", ON_START="#09090b",
+        LIVE_BG="#17171b", BAR="#2a2a30", KNOB="#fafafa", KNOB_HOVER="#ffffff", APPEARANCE="dark"),
+    "Frutiger Aero": dict(
+        BG="#cde8f9", SIDEBAR="#f5fbff", CARD="#f5fbff", CARD_2="#e1f1fb", BORDER="#a9d3ee",
+        BORDER_2="#7fbde4", HONEY="#1a94e0", HONEY_HOVER="#46b2f2", HONEY_DARK="#d3ecfb",
+        TEXT="#0e2e4a", MUTED="#3a6383", GREEN="#2f8a0f", GREEN_BG="#dcf4ca", RED="#c62f24",
+        RED_BG="#fde3e0", ON_HONEY="#ffffff", SEL="#1a94e0", SEL_HOVER="#46b2f2", ON_SEL="#ffffff",
+        GOLD_BG="#d3ecfb", START="#4fb31a", START_HOVER="#6cc932", ON_START="#ffffff",
+        LIVE_BG="#dbeefa", BAR="#b9dcf2", KNOB="#ffffff", KNOB_HOVER="#ffffff", APPEARANCE="light"),
+}
+THEME_NAMES = list(THEMES)
+
+
+def apply_theme(name):
+    globals().update(THEMES.get(name) or THEMES["Ultra modern"])
+
+
+apply_theme("Ultra modern")
 R_TILE = 22                # coins des tuiles
 R_CTRL = 12                # coins des contrôles
 
@@ -212,7 +218,8 @@ class Card(ctk.CTkFrame):
 class Stepper(ctk.CTkFrame):
     """Champ numérique « − valeur + » relié à container[key]."""
 
-    def __init__(self, master, container, key, lo, hi, step=1, cast=int, on_change=None, width=64, bg=CARD_2):
+    def __init__(self, master, container, key, lo, hi, step=1, cast=int, on_change=None, width=64, bg=None):
+        bg = bg or CARD_2
         super().__init__(master, fg_color=bg, corner_radius=R_CTRL)
         self.container, self.key = container, key
         self.lo, self.hi, self.step, self.cast = lo, hi, step, cast
@@ -273,11 +280,12 @@ class Badge(ctk.CTkLabel):
             self.configure(text=f"  ✕ {no_text}  ", fg_color=RED_BG, text_color=RED)
 
 
-def label(master, text, size=13, color=MUTED, bold=False, **kw):
-    return ctk.CTkLabel(master, text=text, font=font(size, bold), text_color=color, **kw)
+def label(master, text, size=13, color=None, bold=False, **kw):
+    return ctk.CTkLabel(master, text=text, font=font(size, bold), text_color=color or MUTED, **kw)
 
 
-def small_button(master, text, command, primary=False, danger=False, width=96, bg=CARD_2):
+def small_button(master, text, command, primary=False, danger=False, width=96, bg=None):
+    bg = bg or CARD_2
     if primary:
         colors = dict(fg_color=HONEY, hover_color=HONEY_HOVER, text_color=ON_HONEY)
     elif danger:
@@ -357,18 +365,30 @@ class App:
             self.log(f"Could not save settings: {exc}")
 
     def switch(self, master, container, key, text="", command=None):
+        """Interrupteur : rond à l'intérieur d'un rail un peu plus grand (le réglage par défaut
+        de CustomTkinter fait déborder le rond du rail, ce qui avait l'air buggé)."""
         var = tk.BooleanVar(value=bool(container.get(key)))
+        holder = []
+
+        def paint():
+            if holder:
+                holder[0].configure(border_color=HONEY if var.get() else BORDER_2)
 
         def changed():
             container[key] = bool(var.get())
+            paint()
             self.schedule_save()
             if command:
                 command()
-        return ctk.CTkSwitch(master, text=text, variable=var, onvalue=True, offvalue=False,
-                             width=100 if text else 44,
-                             command=changed, progress_color=HONEY, button_color=TEXT,
-                             button_hover_color="#ffffff", fg_color=BORDER, text_color=TEXT,
-                             font=font(13))
+        sw = ctk.CTkSwitch(master, text=text, variable=var, onvalue=True, offvalue=False,
+                           width=100 if text else 46, switch_width=42, switch_height=24,
+                           corner_radius=12, border_width=3, button_length=0,
+                           command=changed, progress_color=HONEY, button_color=KNOB,
+                           button_hover_color=KNOB_HOVER, fg_color=BORDER_2, text_color=TEXT,
+                           font=font(13))
+        holder.append(sw)
+        paint()
+        return sw
 
     def option(self, master, container, key, values, width=150, command=None):
         var = tk.StringVar(value=container[key])
@@ -384,8 +404,18 @@ class App:
                                  dropdown_fg_color=CARD_2, dropdown_hover_color=BORDER,
                                  dropdown_text_color=TEXT, dropdown_font=font(13))
 
-    def stepper(self, master, container, key, lo, hi, step=1, cast=int, width=56, bg=CARD_2):
+    def stepper(self, master, container, key, lo, hi, step=1, cast=int, width=56, bg=None):
         return Stepper(master, container, key, lo, hi, step, cast, self.schedule_save, width, bg)
+
+    def game_pic(self, master, name, size=28, keep_space=True):
+        """Ton image du jeu pour `name`, ou None si tu n'as pas mis d'images du jeu. Si tu en as
+        mis mais pas pour celui-ci, un espace vide garde les noms alignés."""
+        img = game_icon(name, size * 2)
+        if img is None:
+            if keep_space and has_game_pictures():
+                return ctk.CTkFrame(master, fg_color="transparent", width=size, height=size)
+            return None
+        return ctk.CTkLabel(master, text="", image=ctk.CTkImage(img, size=(size, size)))
 
     def add_badge(self, master, key):
         b = Badge(master)
@@ -394,7 +424,7 @@ class App:
 
     # ---------------- structure ----------------
     def _build(self):
-        ctk.set_appearance_mode("dark")
+        ctk.set_appearance_mode(APPEARANCE)
         self.root.title(f"{APP_TITLE} v{APP_VERSION}")
         self.root.geometry("1180x760")
         self.root.minsize(1140, 680)
@@ -414,7 +444,7 @@ class App:
         brand = ctk.CTkFrame(top, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
         brand.pack(side="left")
         self._logo_img = ctk.CTkImage(round_image(app_icon(), 64), size=(32, 32))
-        ctk.CTkLabel(brand, image=self._logo_img, text="").pack(side="left", padx=(6, 8), pady=5)
+        ctk.CTkLabel(brand, image=self._logo_img, text="").pack(side="left", padx=(10, 8), pady=6)
         label(brand, "Natrux", 15, TEXT, True).pack(side="left", padx=(0, 16))
 
         right = ctk.CTkFrame(top, fg_color="transparent")
@@ -427,7 +457,7 @@ class App:
         self.state_text.pack(side="left", padx=(0, 16))
         btn = dict(height=42, corner_radius=21, font=font(14, True))
         self.btn_start = ctk.CTkButton(right, text=f"Start   {pretty(hk['start'])}", command=self.start, width=112,
-                                       fg_color=HONEY, hover_color=HONEY_HOVER, text_color=ON_HONEY, **btn)
+                                       fg_color=START, hover_color=START_HOVER, text_color=ON_START, **btn)
         self.btn_pause = ctk.CTkButton(right, text=f"Pause   {pretty(hk['pause'])}", command=self.pause, width=96,
                                        fg_color=CARD, hover_color=CARD_2, text_color=TEXT,
                                        border_width=1, border_color=BORDER, **btn)
@@ -443,7 +473,8 @@ class App:
             b = ctk.CTkButton(nav, text=title, width=20, height=34, corner_radius=17, font=font(13, True),
                               fg_color="transparent", hover_color=CARD_2, text_color=MUTED,
                               command=lambda k=key: self.show_page(k))
-            b.pack(side="left", padx=(4 if key == "gather" else 0, 4 if key == "settings" else 0), pady=4)
+            # assez loin du bord arrondi : sinon les coins carrés du bouton dépassent (thèmes clairs)
+            b.pack(side="left", padx=(9 if key == "gather" else 0, 9 if key == "settings" else 0), pady=5)
             self.nav_buttons[key] = b
 
         # ---- zone principale ----
@@ -451,10 +482,15 @@ class App:
         main.pack(fill="both", expand=True)
         self.title_row = ctk.CTkFrame(main, fg_color="transparent")
         self.title_row.pack(fill="x", padx=32, pady=(22, 2))
-        self.page_title = label(self.title_row, "", 34, TEXT, True)
+        self.page_icon = ctk.CTkLabel(self.title_row, text="")       # image du jeu, si tu en as
+        self._page_icons = {}
+        titles = ctk.CTkFrame(self.title_row, fg_color="transparent")
+        titles.pack(side="left")
+        self.page_title = label(titles, "", 34, TEXT, True)
         self.page_title.pack(anchor="w")
-        self.page_sub = label(self.title_row, "", 14)
+        self.page_sub = label(titles, "", 14)
         self.page_sub.pack(anchor="w")
+        self._titles_box = titles
 
         # ---- pages ----
         self.content = ctk.CTkFrame(main, fg_color="transparent")
@@ -536,12 +572,20 @@ class App:
         self.pages[key].pack(fill="both", expand=True)
         for k, b in self.nav_buttons.items():
             active = k == key
-            b.configure(fg_color=TEXT if active else "transparent",
+            b.configure(fg_color=SEL if active else "transparent",
                         hover_color=SEL_HOVER if active else CARD_2,
                         text_color=ON_SEL if active else MUTED)
         _, title, sub = next(p for p in self.PAGES if p[0] == key)
         self.page_title.configure(text=title)
         self.page_sub.configure(text=sub)
+        if key not in self._page_icons:
+            img = game_icon(f"page:{key}", 128)
+            self._page_icons[key] = ctk.CTkImage(img, size=(64, 64)) if img is not None else None
+        if self._page_icons[key] is not None:
+            self.page_icon.configure(image=self._page_icons[key])
+            self.page_icon.pack(side="left", padx=(0, 16), before=self._titles_box)
+        else:
+            self.page_icon.pack_forget()
 
     # ---------------- page Récolte ----------------
     def segmented(self, master, container, key, values, command=None, cast=str, width=None, labels=None):
@@ -583,7 +627,8 @@ class App:
             rows.append(r)
         g = dict(padx=7, pady=7, sticky="nsew")
 
-        def tile(row, col, span, color=CARD):
+        def tile(row, col, span, color=None):
+            color = color or CARD
             t = ctk.CTkFrame(rows[row], fg_color=color, corner_radius=R_TILE, border_width=1, border_color=BORDER)
             t.grid(row=0, column=col, **g)
             return t
@@ -591,13 +636,13 @@ class App:
         # -- champs
         self.fields_tile = tile(0, 0, 5)
         # -- vue du jeu
-        live = tile(0, 1, 7, "#17171b")
+        live = tile(0, 1, 7, LIVE_BG)
         live.configure(height=300)
         self.live_tile = live
         self.live_placeholder = label(live, "The live game view shows here in background mode\n"
                                             "(Settings → Background).", 13, MUTED, justify="center")
         self.live_placeholder.place(relx=0.5, rely=0.5, anchor="center")
-        self.live_img = tk.Label(live, bg="#17171b", bd=0, highlightthickness=0)
+        self.live_img = tk.Label(live, bg=LIVE_BG, bd=0, highlightthickness=0)
         self._live_photo = None
         self._live_on = False
         tags = ctk.CTkFrame(live, fg_color="transparent")
@@ -617,7 +662,7 @@ class App:
 
         # -- sac
         bag = tile(1, 0, 3)
-        label(bag, "Bag", 13).pack(anchor="w", padx=20, pady=(18, 0))
+        self._tile_head(bag, "Bag", "bag")
         self._bag_img = ctk.CTkImage(ring_image(0), size=(150, 150))
         self.bag_ring = ctk.CTkLabel(bag, image=self._bag_img, text="—", compound="center",
                                      font=font(30, True), text_color=TEXT)
@@ -629,7 +674,7 @@ class App:
 
         # -- miel par heure
         honey = tile(1, 1, 3)
-        label(honey, "Honey / hour", 13).pack(anchor="w", padx=20, pady=(18, 0))
+        self._tile_head(honey, "Honey / hour", "honey")
         self.stat_honey = label(honey, "—", 32, TEXT, True)
         self.stat_honey.configure(font=font(30, mono=True))
         self.stat_honey.pack(anchor="w", padx=20)
@@ -655,6 +700,14 @@ class App:
         self._render_gather()
         self.root.after(300, self._draw_honey_bars)
 
+    def _tile_head(self, tile, text, pic):
+        head = ctk.CTkFrame(tile, fg_color="transparent")
+        head.pack(anchor="w", padx=20, pady=(18, 0))
+        p = self.game_pic(head, pic, 22, keep_space=False)
+        if p:
+            p.pack(side="left", padx=(0, 8))
+        label(head, text, 13).pack(side="left")
+
     def _render_gather(self):
         """(Re)dessine la tuile des champs et celle des réglages du champ choisi."""
         self.badges = {k: v for k, v in self.badges.items() if k[0] != "slot"}
@@ -670,8 +723,7 @@ class App:
         label(t, "Fields run in order, then loop.", 14).pack(anchor="w", padx=22, pady=(2, 12))
         for i, slot in enumerate(self.cfg["field_slots"]):
             sel = i == self.sel_slot
-            row = ctk.CTkFrame(t, fg_color=CARD_2 if sel else CARD, corner_radius=16, border_width=1,
-                               border_color=BORDER_2 if sel else CARD)
+            row = ctk.CTkFrame(t, fg_color=CARD_2 if sel else CARD, corner_radius=16)
             row.pack(fill="x", padx=14, pady=2)
             thumb = ctk.CTkLabel(row, text="", image=ctk.CTkImage(field_icon(slot["field"], 96), size=(40, 40)))
             thumb.pack(side="left", padx=(8, 12), pady=6)
@@ -734,10 +786,13 @@ class App:
             label(cell, title, 12).pack(anchor="w", pady=(0, 4))
             make(cell).pack(anchor="w")
         toggles = ctk.CTkFrame(t, fg_color="transparent")
-        toggles.pack(fill="x", padx=20, pady=(4, 18))
-        self.switch(toggles, slot, "shiftlock", "Shift lock").pack(side="left", padx=(0, 18))
-        self.switch(toggles, slot, "invert_fb", "Invert fwd/back").pack(side="left", padx=(0, 18))
-        self.switch(toggles, slot, "invert_lr", "Invert left/right").pack(side="left")
+        toggles.pack(fill="x", padx=20, pady=(4, 6))
+        toggles.grid_columnconfigure((0, 1), weight=1, uniform="t")
+        for n, (key, text) in enumerate([("drift_comp", "Drift compensation"), ("shiftlock", "Shift lock"),
+                                         ("invert_fb", "Invert fwd/back"), ("invert_lr", "Invert left/right")]):
+            self.switch(toggles, slot, key, text).grid(row=n // 2, column=n % 2, sticky="w", pady=3)
+        label(t, "Drift compensation keeps you centred on your Supreme Saturator.", 11
+              ).pack(anchor="w", padx=20, pady=(0, 16))
         self._bag_note()
 
     def _bag_note(self):
@@ -758,7 +813,7 @@ class App:
             x0 = k * (bw + gap)
             top = h - max(4, v * h)
             last = k == n - 1 and not empty
-            c.create_rectangle(x0, top, x0 + bw, h, fill=HONEY if last else "#2a2a30", width=0)
+            c.create_rectangle(x0, top, x0 + bw, h, fill=HONEY if last else BAR, width=0)
 
     def _update_honey(self):
         e = self.engine
@@ -861,6 +916,9 @@ class App:
             tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
             tile.grid(row=i // 2, column=i % 2, sticky="nsew", padx=4, pady=4)
             self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
+            pic = self.game_pic(tile, name)
+            if pic:
+                pic.pack(side="left", padx=(4, 8))
             label(tile, name, 13, TEXT, True).pack(side="left")
             h = cooldown // 3600
             label(tile, f"{h} h" if h else f"{cooldown // 60} min", 12).pack(side="right", padx=14)
@@ -892,6 +950,9 @@ class App:
             tile = ctk.CTkFrame(row, fg_color=CARD_2, corner_radius=16)
             tile.pack(side="left", padx=4, expand=True, fill="x")
             self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
+            pic = self.game_pic(tile, name)
+            if pic:
+                pic.pack(side="left", padx=(4, 8))
             label(tile, name, 13, TEXT, True).pack(side="left", padx=(0, 12))
 
     def _bosses_card(self, page):
@@ -904,6 +965,9 @@ class App:
         mondo.pack(fill="x", pady=4)
         top = ctk.CTkFrame(mondo, fg_color="transparent")
         top.pack(fill="x", padx=12, pady=(10, 4))
+        pic = self.game_pic(top, "Mondo Chick")
+        if pic:
+            pic.pack(side="left", padx=(0, 8))
         label(top, "Mondo Chick", 13, TEXT, True).pack(side="left")
         label(top, "every hour, first 14 min · Mountain Top", 12).pack(side="right")
         row = ctk.CTkFrame(mondo, fg_color="transparent")
@@ -926,6 +990,9 @@ class App:
             line = ctk.CTkFrame(tile, fg_color="transparent")
             line.pack(fill="x", padx=(12, 8), pady=(10, 0))
             self.switch(line, st, "enabled", "").pack(side="left", padx=(0, 4))
+            pic = self.game_pic(line, name)
+            if pic:
+                pic.pack(side="left", padx=(4, 8))
             label(line, name, 13, TEXT, True).pack(side="left")
             label(tile, when[bid], 12).pack(anchor="w", padx=14, pady=(2, 10))
             if bid == "stump_snail":
@@ -950,6 +1017,9 @@ class App:
         for i, name in enumerate(items):
             tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
             tile.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
+            pic = self.game_pic(tile, name, 26)
+            if pic:
+                pic.pack(side="left", padx=(10, 0))
             label(tile, name, 12, MUTED, True).pack(side="left", padx=12, pady=8)
             label(tile, "soon", 11, HONEY).pack(side="right", padx=10)
 
@@ -1000,6 +1070,9 @@ class App:
             tile.grid(row=i // 2, column=i % 2, padx=6, pady=6, sticky="nsew")
             top = ctk.CTkFrame(tile, fg_color="transparent")
             top.pack(fill="x", padx=16, pady=(14, 4))
+            pic = self.game_pic(top, Q.GIVERS[giver][0], 32)
+            if pic:
+                pic.pack(side="left", padx=(0, 10))
             label(top, Q.GIVERS[giver][0], 15, TEXT, True).pack(side="left")
             tag, color = tags[giver]
             label(top, tag, 12, color).pack(side="left", padx=10)
@@ -1286,6 +1359,44 @@ class App:
 
     # ---------------- page Réglages ----------------
     def _settings_general(self, page):
+        look = Card(page, "Theme", "How Natrux looks. Natrux restarts to apply it.")
+        look.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(look.body, fg_color="transparent")
+        row.pack(fill="x")
+        for name in THEME_NAMES:
+            t = THEMES[name]
+            chosen = self.cfg.get("theme", "Ultra modern") == name
+            tile = ctk.CTkFrame(row, fg_color=t["BG"], corner_radius=16, border_width=3,
+                                border_color=HONEY if chosen else BORDER)
+            tile.pack(side="left", padx=(0, 12))
+            inner = ctk.CTkFrame(tile, fg_color=t["CARD"], corner_radius=12, border_width=1,
+                                 border_color=t["BORDER"])
+            inner.pack(padx=12, pady=(12, 6))
+            ctk.CTkLabel(inner, text=name, font=font(14, True), text_color=t["TEXT"]).pack(padx=16, pady=(10, 2))
+            dots = ctk.CTkFrame(inner, fg_color="transparent")
+            dots.pack(padx=16, pady=(0, 10))
+            for c in (t["START"], t["SEL"], t["HONEY"], t["CARD_2"]):
+                ctk.CTkLabel(dots, text="", width=18, height=18, corner_radius=9, fg_color=c).pack(side="left", padx=2)
+            ctk.CTkButton(tile, text="In use" if chosen else "Use this theme", width=150, height=30,
+                          corner_radius=15, font=font(12, True), state="disabled" if chosen else "normal",
+                          fg_color=t["SEL"], hover_color=t["SEL_HOVER"], text_color=t["ON_SEL"],
+                          text_color_disabled=t["ON_SEL"],
+                          command=lambda n=name: self.set_theme(n)).pack(pady=(0, 12))
+
+        pics = Card(page, "Game images (optional)", (
+            "Put your own Bee Swarm pictures in these folders, named after what they show "
+            "(e.g. “Sunflower.png”, “Wealth Clock.png”, “King Beetle.png”, “Polar Bear.png”). Natrux "
+            "shows them instead of its drawn icons. They stay on your PC and are never published."))
+        pics.pack(fill="x", padx=12, pady=6)
+        prow = ctk.CTkFrame(pics.body, fg_color="transparent")
+        prow.pack(fill="x")
+        fields_dir = os.path.join(os.path.dirname(GAME_DIR), "fields")
+        small_button(prow, "Open fields folder", lambda: self.open_folder(fields_dir), width=150
+                     ).pack(side="left", padx=(0, 8))
+        small_button(prow, "Open items folder", lambda: self.open_folder(GAME_DIR), width=150
+                     ).pack(side="left", padx=(0, 8))
+        label(prow, "Restart Natrux after adding pictures.", 11).pack(side="left", padx=8)
+
         top = ctk.CTkFrame(page, fg_color="transparent")
         top.pack(fill="x", padx=6)
         top.grid_columnconfigure((0, 1), weight=1, uniform="r")
@@ -1415,6 +1526,22 @@ class App:
         self.save_now()
         self.log(f"Settings imported from {path}.")
         if messagebox.askyesno(APP_TITLE, "Settings imported. Restart Natrux now to apply them everywhere?"):
+            self.restart()
+
+    def open_folder(self, path):
+        os.makedirs(path, exist_ok=True)
+        try:
+            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            self.log(f"Could not open {path}: {exc}")
+
+    def set_theme(self, name):
+        if self.engine and self.engine.is_alive():
+            messagebox.showinfo(APP_TITLE, "Stop the macro first (F3), then change the theme.")
+            return
+        self.cfg["theme"] = name
+        self.save_now()
+        if messagebox.askyesno(APP_TITLE, f"Theme “{name}” saved. Restart Natrux now to apply it?"):
             self.restart()
 
     def restart(self):
@@ -2065,6 +2192,10 @@ class App:
 
 def main():
     install_fonts()
+    try:
+        apply_theme(C.load().get("theme", "Ultra modern"))
+    except Exception:  # noqa: BLE001
+        pass
     root = ctk.CTk(className="Natrux")
     App(root)
     root.mainloop()

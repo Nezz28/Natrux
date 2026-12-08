@@ -10,3 +10,11 @@ __pycache__/
 
 # Your own field images (game assets: keep them on your PC, don't publish them)
 /assets/fields/
+/assets/game/
+# Game pictures downloaded into assets/ (decals): never published
+/assets/*.png
+/assets/*.jpg
+/assets/*.jpeg
+/assets/*.webp
+/assets/*.zip
+!/assets/icon.png

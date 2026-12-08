@@ -320,6 +320,26 @@ class Vision:
             return float((p.max(axis=2) < 70).mean())
         return dark(.20, .80) > 0.9 and min(dark(0, .15), dark(.85, 1)) < 0.85
 
+    def locate_sprinkler(self, f):
+        """nm_LocateSprinkler : le Supreme Saturator (bloc bleu cyan 0x01D8FF) le plus proche du
+        centre de l'écran, ou None. Bloc de 11x13 px à 1080p, mis à l'échelle de l'image."""
+        H, W = f.shape[:2]
+        top = self.oy(f) + 75
+        a = f[top:, :, :3].astype(np.int16)
+        m = np.all(np.abs(a - np.array((1, 216, 255), dtype=np.int16)) <= 50, axis=2)
+        if not m.any():
+            return None
+        k = H / 1080
+        bw, bh = max(3, round(11 * k)), max(3, round(13 * k))
+        ii = np.pad(m.astype(np.int32).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        full = (ii[bh:, bw:] - ii[:-bh, bw:] - ii[bh:, :-bw] + ii[:-bh, :-bw]) == bw * bh
+        ys, xs = np.nonzero(full)
+        if not len(ys):
+            return None
+        cx, cy = xs + bw / 2, ys + bh / 2 + top
+        i = int(np.argmin((cx - W / 2) ** 2 + (cy - H / 2) ** 2))
+        return float(cx[i]), float(cy[i])
+
     def at_hive(self, f):
         """À sa ruche : texte de Natro (Windows) OU bouton « Make Honey » / « Collect Pollen »."""
         return self.at_hive_colhey(f) or self.confirm_at_hive(f)
