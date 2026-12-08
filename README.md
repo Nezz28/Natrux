@@ -129,6 +129,15 @@ there, it tries again 2 hours later. Amulet choices (King Beetle, Shell) are lef
 
 The **Beesmas** menu (Beesmas collectibles) is coming soon.
 
+## Game pictures (optional)
+
+Natrux can show the real Bee Swarm pictures (fields, dispensers, boosters, bosses, quest givers).
+They are not in this repository, because they belong to the game's creators. To get them:
+
+1. Open https://www.roblox.com in your browser (signed in), press **F12** → **Console**.
+2. Paste the content of `tools/game-pictures.js` and press Enter.
+3. Unzip `natrux-game-pictures.zip` into Natrux's `assets/` folder, then restart Natrux.
+
 ## Custom paths
 
 If a Natro path doesn't work for you (Sober can behave a bit differently from Roblox on
