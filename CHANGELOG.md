@@ -4,7 +4,9 @@
 
 - **Bosses**, like Natro: Mondo Chick (Buff or Kill, with loot), King Beetle, Stump Snail and
   Coconut Crab. They are found by their health bar, which also works under Sober.
-- **Beesmas** section on the Collect page (coming soon).
+- New **Beesmas** menu (coming soon).
+- Menus named like Natro: **Collect/Kill** (collectibles and bosses) and **Boost** (field
+  boosters and hotbar).
 - **Reset under Sober:** keys are sent more slowly, and if the Roblox menu stays open the
   macro closes it and tries again.
 - **At the hive under Sober:** the macro also recognizes the "Make Honey" / "Collect Pollen"

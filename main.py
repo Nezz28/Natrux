@@ -211,8 +211,10 @@ class App:
     PAGES = [
         ("gather", "Gather", "Fields, patterns and sprinklers — Natro settings"),
         ("hive", "Hive", "Hive slot, movement, gear"),
-        ("collect", "Collect", "Clock, dispensers, boosters, bosses and hotbar items"),
+        ("collect", "Collect/Kill", "Clock, dispensers, bosses and your own collectibles"),
+        ("boost", "Boost", "Field boosters and hotbar items"),
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
+        ("beesmas", "Beesmas", "Beesmas collectibles — coming soon"),
         ("paths", "Paths", "Built-in Natro paths and custom paths"),
         ("settings", "Settings", "General, detection, background mode, log and about"),
     ]
@@ -424,8 +426,10 @@ class App:
         self.content.pack(fill="both", expand=True, padx=16, pady=(6, 16))
         builders = {
             "gather": self._page_gather, "hive": self._page_hive,
-            "collect": lambda p: (self._page_collect(p), self._page_hotbar(p)),
-            "quests": self._page_quests, "paths": self._page_paths, "settings": self._page_settings,
+            "collect": self._page_collect,
+            "boost": lambda p: (self._page_boost(p), self._page_hotbar(p)),
+            "quests": self._page_quests, "beesmas": self._page_beesmas,
+            "paths": self._page_paths, "settings": self._page_settings,
         }
         self.scrollables = []
         for key, _, _ in self.PAGES:
@@ -670,19 +674,7 @@ class App:
             h = cooldown // 3600
             label(tile, f"{h} h" if h else f"{cooldown // 60} min", 12).pack(side="right", padx=14)
 
-        boost = Card(page, "Field boosters", "Uses the booster, then goes gathering (45 min cooldown).")
-        boost.pack(fill="x", padx=12, pady=6)
-        row = ctk.CTkFrame(boost.body, fg_color="transparent")
-        row.pack(fill="x")
-        for bid, name, _, _ in natro.BOOSTERS:
-            st = self.cfg["boosters"].setdefault(bid, {"enabled": False, "last": 0})
-            tile = ctk.CTkFrame(row, fg_color=CARD_2, corner_radius=10)
-            tile.pack(side="left", padx=4, expand=True, fill="x")
-            self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
-            label(tile, name, 13, TEXT, True).pack(side="left", padx=(0, 12))
-
         self._bosses_card(page)
-        self._beesmas_card(page)
 
         self.collect_card = Card(page, "My collectibles (recorded paths)", (
             "For something Natro doesn't handle: record the path from your hive and press E "
@@ -698,6 +690,18 @@ class App:
                                         border_color=BORDER, text_color=TEXT)
         self.new_collect.pack(side="left")
         small_button(add, "+ Add", self._add_collect, primary=True).pack(side="left", padx=8)
+
+    def _page_boost(self, page):
+        boost = Card(page, "Field boosters", "Uses the booster, then goes gathering (45 min cooldown).")
+        boost.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(boost.body, fg_color="transparent")
+        row.pack(fill="x")
+        for bid, name, _, _ in natro.BOOSTERS:
+            st = self.cfg["boosters"].setdefault(bid, {"enabled": False, "last": 0})
+            tile = ctk.CTkFrame(row, fg_color=CARD_2, corner_radius=10)
+            tile.pack(side="left", padx=4, expand=True, fill="x")
+            self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
+            label(tile, name, 13, TEXT, True).pack(side="left", padx=(0, 12))
 
     def _bosses_card(self, page):
         card = Card(page, "Bosses", (
@@ -741,8 +745,10 @@ class App:
                 label(r, "min / try", 11).pack(side="left", padx=6)
                 label(tile, "0 = until it's dead", 11).pack(anchor="w", padx=14, pady=(0, 10))
 
-    def _beesmas_card(self, page):
-        card = Card(page, "Beesmas", "Coming soon: the macro will do the Beesmas collectibles like Natro.")
+    def _page_beesmas(self, page):
+        card = Card(page, "Beesmas — coming soon", (
+            "The macro will do the Beesmas collectibles like Natro, between two gathers once their "
+            "cooldown is over."))
         card.pack(fill="x", padx=12, pady=6)
         grid = card.body
         for c in range(3):

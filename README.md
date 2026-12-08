@@ -117,7 +117,7 @@ with Roblox in fullscreen on your main screen.
 
 ## Bosses
 
-Collect page → **Bosses**, with Natro's paths and dodging moves:
+Collect/Kill page → **Bosses**, with Natro's paths and dodging moves:
 
 - **Mondo Chick** (every hour, during the first 14 minutes): *Buff* stays 2 minutes for the
   Mondo buff, *Kill* fights it and then picks up the loot (left, right, random or not at all).
@@ -127,7 +127,7 @@ Collect page → **Bosses**, with Natro's paths and dodging moves:
 The macro finds a boss by its health bar, so this needs screen detection. If a boss isn't
 there, it tries again 2 hours later. Amulet choices (King Beetle, Shell) are left for you.
 
-**Beesmas** collectibles are coming soon.
+The **Beesmas** menu (Beesmas collectibles) is coming soon.
 
 ## Custom paths
 
