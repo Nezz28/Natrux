@@ -28,6 +28,9 @@ sudo dnf install -y python3-gobject gstreamer1-plugins-base pipewire-gstreamer \
 sudo dnf install -y gamescope python3-xlib \
     || echo "(gamescope / python3-xlib not installed: background mode won't be available)"
 
+# Honey per hour: reads the game's honey counter (OCR)
+sudo dnf install -y tesseract || echo "(tesseract not installed: honey per hour won't be shown)"
+
 # 3) Virtual keyboard: uinput module + permissions for the 'input' group
 echo uinput | sudo tee /etc/modules-load.d/ruche-macro-uinput.conf >/dev/null
 sudo modprobe uinput

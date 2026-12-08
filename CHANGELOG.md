@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2 — new look
+
+- **Ultra modern interface**: menus in a bar at the top, rounded tiles, white pill for the
+  selected option, Geist fonts. Start becomes Pause / Stop while the macro runs.
+- **Gather page in tiles**: your 3 fields (click one to edit it), the live game view, the bag
+  as a ring, honey per hour with a small chart, time and cycles, and the selected field's settings.
+- **Honey per hour**: read from the game's honey counter after each cycle (needs `tesseract`).
+
 ## v1.1 — bosses
 
 - **Bosses**, like Natro: Mondo Chick (Buff or Kill, with loot), King Beetle, Stump Snail and

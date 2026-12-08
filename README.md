@@ -168,3 +168,7 @@ F9. Your path replaces Natro's for that field.
 The paths, patterns and default values come from **Natro Macro** by the NatroTeam
 (https://github.com/NatroTeam/NatroMacro), under the GNU GPL v3. Natrux is therefore
 also distributed under the **GPL v3** (`LICENSE` file).
+
+The interface uses the **Geist** and **Geist Mono** fonts by Vercel, under the SIL Open Font
+License (`assets/fonts/OFL.txt`). Natrux copies them to `~/.local/share/fonts/natrux` the first
+time it starts.

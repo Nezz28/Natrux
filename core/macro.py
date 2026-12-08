@@ -6,7 +6,7 @@ import threading
 import time
 
 from . import config as C
-from . import natro, webhook
+from . import natro, report, webhook
 from .inputs import BTN_LEFT, code_of
 from .bosses import BossManager
 from .quests import QuestManager
@@ -63,6 +63,7 @@ class Engine(threading.Thread):
         self.just_converted = False
         self.quests = QuestManager(self)
         self.bosses = BossManager(self)
+        self.stats = report.Stats()
         self.wait_for_game = wait_for_game
 
     # =============================================================== contrôle
@@ -971,6 +972,19 @@ class Engine(threading.Thread):
         self.save_cfg()
 
     # =============================================================== boucle
+    def sample_honey(self):
+        """Lit le compteur de miel du jeu (OCR) pour le miel par heure. Sans tesseract : rien."""
+        if not self.vision.available() or not report.ocr_available():
+            return
+        f = self.frame()
+        if f is None:
+            return
+        try:
+            from PIL import Image
+            self.stats.add_honey(report.read_honey(Image.fromarray(f.clip(0, 255).astype("uint8"))))
+        except Exception:  # noqa: BLE001
+            pass
+
     def main_loop(self):
         slots = [s for s in self.cfg["field_slots"] if s.get("enabled")]
         if not slots:
@@ -996,6 +1010,7 @@ class Engine(threading.Thread):
                 self.log("You don't have a hive yet: claiming one.")
                 if not self.claim_hive():
                     return
+        self.sample_honey()
         if self.bag_enabled():
             threading.Thread(target=self._bag_monitor, daemon=True).start()
         webhook.send(self.cfg.get("webhook_url"), "🐝 Natrux started.")
@@ -1008,7 +1023,9 @@ class Engine(threading.Thread):
                 self.do_boosters()
                 self.gather(self.quests.next_slot() or slot)
                 self.cycles += 1
+                self.stats.cycles = self.cycles
                 self.log(f"Cycle {self.cycles} done.")
+                self.sample_honey()
                 webhook.send(self.cfg.get("webhook_url"), f"🍯 Cycle {self.cycles} done ({slot['field']}).")
 
     def run(self):
