@@ -65,7 +65,7 @@ so it won't ask again. To pick another screen: Settings → Detection → "Share
 
 If the PipeWire packages are missing (`python3-gobject`, `gstreamer1-plugins-base`,
 `pipewire-gstreamer`, installed by `install.sh`), the macro falls back to Spectacle, which is
-much slower (about 1 s per image).
+much slower (about 1 s per ).
 
 ## Getting started
 
@@ -128,15 +128,6 @@ The macro finds a boss by its health bar, so this needs screen detection. If a b
 there, it tries again 2 hours later. Amulet choices (King Beetle, Shell) are left for you.
 
 The **Beesmas** menu (Beesmas collectibles) is coming soon.
-
-## Game pictures (optional)
-
-Natrux can show the real Bee Swarm pictures (fields, dispensers, boosters, bosses, quest givers).
-They are not in this repository, because they belong to the game's creators. To get them:
-
-1. Open https://www.roblox.com in your browser (signed in), press **F12** → **Console**.
-2. Paste the content of `tools/game-pictures.js` and press Enter.
-3. Unzip `natrux-game-pictures.zip` into Natrux's `assets/` folder, then restart Natrux.
 
 ## Custom paths
 
