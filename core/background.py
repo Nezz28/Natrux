@@ -194,28 +194,42 @@ class Session:
             # ne peut pas casser ni détourner la commande
             inner = (f'printf "%s\\n%s\\n" "$DISPLAY" "$XAUTHORITY" > {shlex.quote(self._env_file)}; '
                      f"exec {shlex.join(sober)}")
-            cmd = ["gamescope", "-w", str(width), "-h", str(height), "-W", str(width), "-H", str(height)]
-            if not visible:
-                cmd += ["--backend", "headless"]
-            cmd += ["--", "sh", "-c", inner]
-            log("Starting the game screen: " + " ".join(cmd[:-1]) + " …")
-            self.node = self.display = self.input = None
-            logf = open(self.log_file, "w", encoding="utf-8")
-            self.proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
-                                         start_new_session=True)
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                if self.proc.poll() is not None:
-                    raise RuntimeError(f"gamescope stopped (see {self.log_file}): {self._tail()}")
-                if self.display is None and os.path.exists(self._env_file):
-                    with open(self._env_file, encoding="utf-8") as f:
-                        lines = f.read().splitlines() + ["", ""]
-                    self.display, self.xauth = lines[0] or None, lines[1] or None
-                if self.node is None:
-                    self.node = self._find_node()
-                if self.display and self.node is not None:
+            base = ["gamescope", "-w", str(width), "-h", str(height), "-W", str(width), "-H", str(height)]
+            # fenêtre : SDL d'abord (bien plus fluide avec les cartes NVIDIA que la fenêtre
+            # Wayland de gamescope, qui fige dès qu'on clique dedans), puis le choix par défaut
+            backends = [["--backend", "headless"]] if not visible else [["--backend", "sdl"], []]
+            for i, extra in enumerate(backends):
+                cmd = base + extra + ["--", "sh", "-c", inner]
+                log("Starting the game screen: " + " ".join(cmd[:-1]) + " …")
+                self.node = self.display = self.input = None
+                try:
+                    os.remove(self._env_file)
+                except OSError:
+                    pass
+                logf = open(self.log_file, "w", encoding="utf-8")
+                self.proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
+                                             start_new_session=True)
+                deadline = time.monotonic() + 60
+                stopped = False
+                while time.monotonic() < deadline:
+                    if self.proc.poll() is not None:
+                        stopped = True
+                        break
+                    if self.display is None and os.path.exists(self._env_file):
+                        with open(self._env_file, encoding="utf-8") as f:
+                            lines = f.read().splitlines() + ["", ""]
+                        self.display, self.xauth = lines[0] or None, lines[1] or None
+                    if self.node is None:
+                        self.node = self._find_node()
+                    if self.display and self.node is not None:
+                        break
+                    time.sleep(0.5)
+                if not stopped:
                     break
-                time.sleep(0.5)
+                if i + 1 < len(backends):
+                    log(f"gamescope didn't start that way ({self._tail()}), trying the default window…")
+                    continue
+                raise RuntimeError(f"gamescope stopped (see {self.log_file}): {self._tail()}")
             if not self.display:
                 self.stop()
                 raise RuntimeError("couldn't find the game screen's display")
