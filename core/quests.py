@@ -407,7 +407,7 @@ class QuestManager:
         if not givers:
             return None
         if not self.e.vision.available():
-            self.e.warn_once("questvision", "Quests need screen detection (Detection page).")
+            self.e.warn_once("questvision", "Quests need screen detection (Settings → Detection).")
             return None
         if not getattr(self.e.kb, "pointer", None):
             self.e.warn_once("questpointer", "Quests need the virtual pointer (run install.sh again).")

@@ -1,0 +1,158 @@
+"""Icônes des 17 champs, dessinées par le programme (pas d'images du jeu).
+
+Chaque icône : un petit dessin du champ, avec une bordure de la couleur de son pollen
+(blanc, bleu ou rouge), comme dans Bee Swarm Simulator.
+"""
+import math
+import os
+
+from PIL import Image, ImageDraw
+
+POLLEN = {  # couleur du pollen de chaque champ
+    "Sunflower": "white", "Dandelion": "white", "Mushroom": "red", "Blue Flower": "blue",
+    "Clover": "white", "Spider": "white", "Strawberry": "red", "Bamboo": "blue",
+    "Pineapple": "white", "Stump": "blue", "Cactus": "white", "Pumpkin": "white",
+    "Pine Tree": "blue", "Rose": "red", "Mountain Top": "white", "Coconut": "white",
+    "Pepper": "red",
+}
+RING = {"white": (235, 235, 240), "blue": (70, 140, 255), "red": (240, 70, 70)}
+BG = (32, 32, 39)
+
+S = 128      # dessin en 128 px, réduit ensuite (bords lisses)
+
+
+def _petals(d, cx, cy, n, r_out, r_in, color, outline=None):
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        x, y = cx + math.cos(a) * r_out * 0.62, cy + math.sin(a) * r_out * 0.62
+        d.ellipse([x - r_in, y - r_in, x + r_in, y + r_in], fill=color, outline=outline)
+
+
+def _draw(d, field):
+    c = S / 2
+    if field == "Sunflower":
+        _petals(d, c, c, 12, 52, 15, (255, 205, 40))
+        d.ellipse([c - 20, c - 20, c + 20, c + 20], fill=(110, 70, 30))
+    elif field == "Dandelion":
+        d.line([c, c + 10, c, S - 18], fill=(90, 170, 70), width=6)
+        for i in range(16):
+            a = 2 * math.pi * i / 16
+            d.line([c, c - 8, c + math.cos(a) * 30, c - 8 + math.sin(a) * 30], fill=(250, 250, 250), width=3)
+        d.ellipse([c - 7, c - 15, c + 7, c - 1], fill=(240, 220, 120))
+    elif field == "Mushroom":
+        d.rectangle([c - 12, c, c + 12, S - 22], fill=(240, 230, 210))
+        d.pieslice([c - 42, c - 38, c + 42, c + 26], 180, 360, fill=(220, 45, 45))
+        for x, y, r in ((-20, -18, 7), (8, -24, 6), (24, -6, 5), (-4, -6, 5)):
+            d.ellipse([c + x - r, c + y - r, c + x + r, c + y + r], fill=(255, 255, 255))
+    elif field == "Blue Flower":
+        _petals(d, c, c, 6, 54, 19, (80, 140, 255))
+        d.ellipse([c - 13, c - 13, c + 13, c + 13], fill=(255, 225, 90))
+    elif field == "Clover":
+        for dx, dy in ((0, -17), (-16, 8), (16, 8)):
+            d.ellipse([c + dx - 18, c + dy - 18, c + dx + 18, c + dy + 18], fill=(70, 180, 80))
+        d.line([c, c + 8, c + 6, S - 18], fill=(50, 140, 60), width=6)
+    elif field == "Spider":
+        for i in range(8):
+            a = 2 * math.pi * i / 8
+            d.line([c, c, c + math.cos(a) * 46, c + math.sin(a) * 46], fill=(200, 200, 210), width=2)
+        for r in (14, 28, 42):
+            pts = [(c + math.cos(2 * math.pi * i / 8) * r, c + math.sin(2 * math.pi * i / 8) * r) for i in range(9)]
+            d.line(pts, fill=(200, 200, 210), width=2)
+        d.ellipse([c - 9, c - 9, c + 9, c + 9], fill=(40, 40, 45))
+    elif field == "Strawberry":
+        d.polygon([(c - 34, c - 14), (c + 34, c - 14), (c, c + 42)], fill=(230, 50, 60))
+        d.ellipse([c - 34, c - 34, c + 34, c + 6], fill=(230, 50, 60))
+        for x, y in ((-14, -10), (8, -14), (-4, 6), (14, 2), (0, 22), (-20, -24), (20, -22)):
+            d.ellipse([c + x - 2, c + y - 3, c + x + 2, c + y + 3], fill=(255, 230, 120))
+        d.polygon([(c - 20, c - 34), (c, c - 22), (c + 20, c - 34), (c, c - 44)], fill=(70, 170, 70))
+    elif field == "Bamboo":
+        for x in (-24, 0, 24):
+            d.rectangle([c + x - 7, 18, c + x + 7, S - 18], fill=(110, 190, 90))
+            for y in (40, 66, 92):
+                d.line([c + x - 7, y, c + x + 7, y], fill=(60, 120, 50), width=3)
+    elif field == "Pineapple":
+        d.ellipse([c - 26, c - 14, c + 26, c + 46], fill=(235, 175, 40))
+        for x, y in ((-12, 0), (6, 0), (-3, 14), (15, 14), (-16, 16), (-8, 28), (10, 28), (0, 40)):
+            d.polygon([(c + x, c + y - 5), (c + x + 5, c + y), (c + x, c + y + 5), (c + x - 5, c + y)],
+                      fill=(185, 120, 25))
+        for dx in (-14, 0, 14):
+            d.polygon([(c + dx - 7, c - 12), (c + dx, c - 48), (c + dx + 7, c - 12)], fill=(70, 160, 70))
+    elif field == "Stump":
+        d.rectangle([c - 34, c - 6, c + 34, c + 34], fill=(140, 95, 55))
+        d.ellipse([c - 34, c - 24, c + 34, c + 10], fill=(200, 160, 110))
+        for r in (8, 18, 28):
+            d.ellipse([c - r, c - 7 - r / 2, c + r, c - 7 + r / 2], outline=(150, 105, 60), width=2)
+    elif field == "Cactus":
+        d.rounded_rectangle([c - 12, 22, c + 12, S - 18], radius=12, fill=(70, 170, 90))
+        d.rounded_rectangle([c - 40, 46, c - 22, 82], radius=9, fill=(70, 170, 90))
+        d.rectangle([c - 30, 72, c - 10, 84], fill=(70, 170, 90))
+        d.rounded_rectangle([c + 22, 38, c + 40, 72], radius=9, fill=(70, 170, 90))
+        d.rectangle([c + 10, 62, c + 30, 74], fill=(70, 170, 90))
+    elif field == "Pumpkin":
+        for dx in (-22, 22, 0):
+            d.ellipse([c + dx - 26, c - 24, c + dx + 26, c + 34], fill=(240, 140, 40), outline=(200, 100, 25), width=2)
+        d.rectangle([c - 5, c - 36, c + 5, c - 20], fill=(90, 130, 50))
+    elif field == "Pine Tree":
+        for i, w in enumerate((44, 34, 24)):
+            y = 92 - i * 26
+            d.polygon([(c - w, y), (c + w, y), (c, y - 40)], fill=(40, 140, 80))
+        d.rectangle([c - 7, 92, c + 7, S - 16], fill=(120, 80, 45))
+    elif field == "Rose":
+        d.line([c, c + 10, c, S - 16], fill=(60, 150, 70), width=6)
+        d.ellipse([c - 30, c - 34, c + 30, c + 20], fill=(215, 40, 60))
+        d.arc([c - 18, c - 24, c + 18, c + 8], 200, 520, fill=(150, 20, 40), width=4)
+        d.arc([c - 8, c - 16, c + 8, c], 0, 300, fill=(150, 20, 40), width=3)
+    elif field == "Mountain Top":
+        d.polygon([(14, S - 22), (c - 6, 26), (S - 14, S - 22)], fill=(130, 130, 145))
+        d.polygon([(c - 22, 54), (c - 6, 26), (c + 12, 54), (c, 48), (c - 10, 56)], fill=(245, 245, 250))
+    elif field == "Coconut":
+        d.ellipse([c - 36, c - 32, c + 36, c + 40], fill=(120, 80, 45))
+        d.ellipse([c - 30, c - 26, c + 30, c + 6], fill=(150, 105, 60))
+        for dx in (-12, 0, 12):
+            d.ellipse([c + dx - 4, c - 14, c + dx + 4, c - 6], fill=(60, 40, 25))
+    elif field == "Pepper":
+        d.polygon([(c - 6, c - 26), (c + 22, c - 26), (c + 24, c - 4), (c + 12, c + 20), (c - 10, c + 38),
+                   (c - 34, c + 46), (c - 20, c + 28), (c - 8, c + 4)], fill=(220, 40, 40))
+        d.line([(c + 8, c - 26), (c + 8, c - 40), (c + 18, c - 46)], fill=(70, 150, 60), width=6)
+
+_CACHE = {}
+
+# Tes propres images (facultatif) : assets/fields/<champ>.png, ex. « Pine Tree.png » ou
+# « pine_tree.png ». Ce dossier n'est pas publié sur GitHub (.gitignore).
+CUSTOM_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fields")
+
+
+def _custom(field):
+    if not os.path.isdir(CUSTOM_DIR):
+        return None
+    want = {field.lower(), field.lower().replace(" ", "_"), field.lower().replace(" ", "-"),
+            field.lower().replace(" ", "")}
+    for name in os.listdir(CUSTOM_DIR):
+        stem, ext = os.path.splitext(name)
+        if stem.lower() in want and ext.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            try:
+                img = Image.open(os.path.join(CUSTOM_DIR, name)).convert("RGBA")
+            except OSError:
+                return None
+            side = max(img.size)                      # centrée dans un carré, sans déformer
+            square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+            square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+            return square
+    return None
+
+
+def field_icon(field, size=64):
+    """Image PIL (RGBA) de l'icône du champ (la tienne si elle existe, sinon dessinée)."""
+    key = (field, size)
+    if key not in _CACHE:
+        custom = _custom(field)
+        if custom is not None:
+            _CACHE[key] = custom.resize((size, size), Image.LANCZOS)
+            return _CACHE[key]
+        img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        ring = RING[POLLEN.get(field, "white")]
+        d.rounded_rectangle([2, 2, S - 3, S - 3], radius=28, fill=BG, outline=ring, width=7)
+        _draw(d, field)
+        _CACHE[key] = img.resize((size, size), Image.LANCZOS)
+    return _CACHE[key]

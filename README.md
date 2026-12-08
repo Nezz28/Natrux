@@ -24,12 +24,31 @@ quests, planters, real mob runs, Memory Match, Beesmas and drift compensation.
 
 ## Installation
 
+Needs Nobara / Fedora, [Sober](https://sober.vinegarhq.org) and git (`sudo dnf install git`).
+
 ```bash
+git clone https://github.com/Nezz28/Natrux.git
 cd Natrux
 bash install.sh
 ```
 
 Then **log out and log back in**. Start "Natrux" from the app menu, or run `./lancer.sh`.
+
+No git? Download the ZIP of the latest release on the
+[Releases page](https://github.com/Nezz28/Natrux/releases), unzip it, then run `bash install.sh`
+inside the folder.
+
+## Updating
+
+```bash
+cd Natrux
+git pull
+```
+
+Your settings (`settings/`) and recorded paths (`paths/`) are kept. Restart Natrux after updating.
+You can also save your setup first: Settings → General → **Export settings…**
+
+With a ZIP: download the new release and copy your old `settings/` and `paths/` folders into it.
 
 ## Roblox settings (same as for Natro)
 
@@ -42,7 +61,7 @@ Then **log out and log back in**. Start "Natrux" from the app menu, or run `./la
 On Wayland, apps can't read the screen directly. Natrux uses **PipeWire screen
 sharing**, the same method as OBS or Discord: the first time it needs the screen, KDE opens
 a "Share screen" window. Pick your screen and click **Share**. Your choice is remembered,
-so it won't ask again. To pick another screen: Settings page → "Share screen again".
+so it won't ask again. To pick another screen: Settings → Detection → "Share screen again".
 
 If the PipeWire packages are missing (`python3-gobject`, `gstreamer1-plugins-base`,
 `pipewire-gstreamer`, installed by `install.sh`), the macro falls back to Spectacle, which is
@@ -52,10 +71,10 @@ much slower (about 1 s per image).
 
 1. **Hive** page: your hive slot (1 = closest to the ramp), your speed
    (Esc → stats, without boosts), your sprinkler type and your number of bees.
-2. **Detection** page → "Test". Switch to Roblox, in front of your hive. If the hive and the
+2. **Settings → Detection** → "Test". Switch to Roblox, in front of your hive. If the hive and the
    Make Honey button are detected, the macro works like Natro. Otherwise it switches to
    blind mode (see below).
-3. **Settings** page → "Test movement" (F8 in Roblox). If a direction is wrong, click
+3. **Settings → General** → "Test movement" (F8 in Roblox). If a direction is wrong, click
    "Detect" next to that key.
 4. **Paths** page → "Test" on your field (F8 in Roblox): the macro goes there and back.
 5. **Gather** page: pick your fields (Natro's settings load automatically), then press
@@ -65,13 +84,13 @@ much slower (about 1 s per image).
 
 If screen capture doesn't work or is too slow, the macro keeps going with fixed timings:
 - walking paths only (the Cannon method needs to see the cannon button);
-- after a reset, as many camera rotations as you chose (Detection page →
+- after a reset, as many camera rotations as you chose (Settings → Detection →
   "Test a reset"): the camera must face away from your hive;
 - gathering for the chosen time, then converting for a fixed time.
 
 ## Background mode (use your PC while the macro plays)
 
-Settings page → "Background mode" → **Start game in background**. Roblox (Sober) starts in its
+Settings → **Background** → **Start game in background**. Roblox (Sober) starts in its
 own virtual screen made by **gamescope** and joins Bee Swarm by itself. The macro sends its keys
 and clicks into that screen only, and reads the image from gamescope's own video stream: your
 keyboard and mouse stay free. Press **F1** once Bee Swarm has loaded (F1 / F2 / F3 work from any
@@ -79,7 +98,7 @@ window).
 
 - If you don't have a hive yet, the macro claims one (Hive page: your slot first, otherwise the
   first free one) and saves the slot it took.
-- The **Log** page shows a live view of the game, so you can check that everything goes well.
+- Settings → **Log** shows a live view of the game, so you can check that everything goes well.
 - Close your normal Roblox first.
 - "Show the game window" off = fully invisible (gamescope headless).
 - Needs `gamescope` and `python3-xlib` (installed by `install.sh`).
@@ -109,8 +128,8 @@ F9. Your path replaces Natro's for that field.
 | "Cannot open /dev/uinput" | Run `install.sh` again, then log out and back in. |
 | F1/F2/F3 do nothing | Same thing: the `input` group isn't active yet. |
 | The character doesn't move | The Roblox window must be in front. |
-| The camera is facing the wrong way after a reset | Detection page → "Test a reset". |
-| Stuck at the hive, camera moving up and down | Detection page → "Test": the capture should say `pipewire (Wayland)`. If not, run `install.sh` again. |
+| The camera is facing the wrong way after a reset | Settings → Detection → "Test a reset". |
+| Stuck at the hive, camera moving up and down | Settings → Detection → "Test": the capture should say `pipewire (Wayland)`. If not, run `install.sh` again. |
 | It misses the cannon | Use the "Walk" method (Hive page). |
 | It doesn't end up in exactly the right spot | Check the speed; otherwise record a custom path. |
 

@@ -218,6 +218,16 @@ class Vision:
             self.offset_y = max(pos[1] - 14, 0) if pos else 0
         return self.offset_y or 0
 
+    def in_game(self, f):
+        """Bee Swarm chargé : la barre Honey / Pollen est visible en haut de l'écran
+        (son fond sombre, comme Natro, + son texte et sa bordure blancs : un écran de
+        chargement noir ne suffit pas)."""
+        W = f.shape[1]
+        if find(self.sub(f, W // 2, 0, 60, 100), template("toppollen"), 20) is None:
+            return False
+        band = self.sub(f, W // 2 - 320, 10, 640, 60)
+        return int((band[:, :, :3].min(axis=2) > 225).sum()) > 300
+
     # ----- détecteurs (mêmes zones et tolérances que Natro) -----
     def hive_visible(self, f):
         H, W = f.shape[:2]

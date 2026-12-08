@@ -25,7 +25,8 @@ SEND_RE = re.compile(r"\{([^}]+)\}|([\^!+#]?)([^{}])")
 
 
 class Engine(threading.Thread):
-    def __init__(self, cfg, kb, screen, log, status, job=None, on_finish=None, save_cfg=None):
+    def __init__(self, cfg, kb, screen, log, status, job=None, on_finish=None, save_cfg=None,
+                 wait_for_game=False):
         super().__init__(daemon=True)
         self.cfg = cfg
         self.kb = kb
@@ -56,6 +57,7 @@ class Engine(threading.Thread):
         self.warned = set()
         self.just_converted = False
         self.quests = QuestManager(self)
+        self.wait_for_game = wait_for_game
 
     # =============================================================== contrôle
     def stop(self):
@@ -166,6 +168,24 @@ class Engine(threading.Thread):
                 self.check()
                 self.kb.wheel(1 if notches > 0 else -1)
                 self.wait(0.05)
+
+    def wait_game_loaded(self, timeout=240):
+        """Attend que Bee Swarm soit chargé (barre Honey/Pollen visible en haut de l'écran)."""
+        self.set_phase("Waiting for Roblox to load Bee Swarm…")
+        start = time.time()
+        while time.time() - start < timeout:
+            self.wait(3)
+            f = self.frame()
+            if f is not None and self.vision.in_game(f):
+                self.log("Bee Swarm is loaded.")
+                self.wait(5)                     # le temps que le personnage apparaisse
+                return True
+            if not self.vision.available():
+                self.log("No screen detection: waiting 60 s for the game to load.")
+                self.wait(60)
+                return True
+        self.log("[!] Bee Swarm didn't load in time (4 min). Press F1 once it's loaded.")
+        return False
 
     def debug_shot(self, name):
         """Enregistre ce que voit la macro (settings/debug_<nom>.png) pour comprendre un échec."""
@@ -932,6 +952,8 @@ class Engine(threading.Thread):
 
     def run(self):
         try:
+            if self.wait_for_game and not self.wait_game_loaded():
+                return
             if self.job is Engine.main_loop:
                 delay = float(self.cfg.get("start_delay_s", 3))
                 if delay:

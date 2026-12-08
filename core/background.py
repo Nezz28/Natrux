@@ -19,7 +19,33 @@ from .pwcapture import PipeWireCapture
 
 LABEL = "gamescope (background)"
 SOBER = "org.vinegarhq.Sober"
-BSS_URL = "roblox://experiences/start?placeId=1537690962"     # Bee Swarm Simulator
+BSS_PLACE = "1537690962"                                       # Bee Swarm Simulator
+BSS_URL = f"roblox://experiences/start?placeId={BSS_PLACE}"
+
+_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,200}$")
+
+
+def join_link(text):
+    """Lien Roblox à ouvrir : Bee Swarm, ou ton serveur privé.
+    Accepte https://www.roblox.com/share?code=…&type=Server (nouveaux liens),
+    https://www.roblox.com/games/…?privateServerLinkCode=… (anciens liens) ou un lien roblox://."""
+    from urllib.parse import parse_qs, urlparse
+    text = (text or "").strip()
+    if not text:
+        return BSS_URL
+    u = urlparse(text)
+    q = {k: v[0] for k, v in parse_qs(u.query).items()}
+    if u.scheme == "roblox":
+        return text
+    if u.scheme in ("http", "https") and u.netloc.endswith("roblox.com"):
+        if "privateServerLinkCode" in q and _CODE_RE.match(q["privateServerLinkCode"]):
+            m = re.search(r"/games/(\d+)", u.path)
+            place = m.group(1) if m else BSS_PLACE
+            return f"roblox://experiences/start?placeId={place}&linkCode={q['privateServerLinkCode']}"
+        if u.path.rstrip("/").endswith("/share") and _CODE_RE.match(q.get("code", "")):
+            kind = q.get("type", "Server") if q.get("type", "Server").isalnum() else "Server"
+            return f"roblox://navigation/share_links?code={q['code']}&type={kind}"
+    raise ValueError("this doesn't look like a Roblox private server link")
 
 BTN_LEFT, BTN_RIGHT = 272, 273                                # codes evdev (comme inputs.py)
 
@@ -171,7 +197,7 @@ class Session:
     def ready(self):
         return self.running and self.input is not None and self.node is not None
 
-    def start(self, width=1280, height=720, visible=True, log=print, join_bss=True):
+    def start(self, width=1280, height=720, visible=True, log=print, join_bss=True, join_url=None):
         """Lance gamescope + Sober. Bloquant (jusqu'à ~60 s) : à appeler hors de l'interface."""
         with self._lock:
             if self.running:
@@ -189,15 +215,18 @@ class Session:
             # on l'oriente seulement vers l'écran X11 de gamescope : socket Wayland introuvable
             # + SDL en X11.
             sober = ["flatpak", "run", "--env=WAYLAND_DISPLAY=ruche-no-wayland",
-                     "--env=SDL_VIDEODRIVER=x11", SOBER] + ([BSS_URL] if join_bss else [])
+                     "--env=SDL_VIDEODRIVER=x11", SOBER] + ([join_url or BSS_URL] if join_bss else [])
             # chaque morceau est protégé (shlex.quote) : un chemin avec espaces ou guillemets
             # ne peut pas casser ni détourner la commande
             inner = (f'printf "%s\\n%s\\n" "$DISPLAY" "$XAUTHORITY" > {shlex.quote(self._env_file)}; '
                      f"exec {shlex.join(sober)}")
-            base = ["gamescope", "-w", str(width), "-h", str(height), "-W", str(width), "-H", str(height)]
-            # fenêtre : SDL d'abord (bien plus fluide avec les cartes NVIDIA que la fenêtre
-            # Wayland de gamescope, qui fige dès qu'on clique dedans), puis le choix par défaut
-            backends = [["--backend", "headless"]] if not visible else [["--backend", "sdl"], []]
+            # -r 60 : 60 images/s maximum (sinon gamescope suit l'écran, ex. 240 Hz : très lourd
+            # quand la fenêtre a le focus, et la macro n'a pas besoin de plus)
+            base = ["gamescope", "-w", str(width), "-h", str(height), "-W", str(width), "-H", str(height),
+                    "-r", "60"]
+            # fenêtre : celle de gamescope par défaut (la fenêtre SDL capture la souris quand Roblox
+            # masque le curseur : impossible d'en sortir). Le -r 60 évite qu'elle fige.
+            backends = [["--backend", "headless"]] if not visible else [[]]
             for i, extra in enumerate(backends):
                 cmd = base + extra + ["--", "sh", "-c", inner]
                 log("Starting the game screen: " + " ".join(cmd[:-1]) + " …")

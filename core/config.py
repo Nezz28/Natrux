@@ -80,6 +80,8 @@ def _defaults():
         "bg_resolution": "1280x720",
         "bg_visible": True,
         "bg_join": True,
+        "autolaunch": "Background",     # F1 sans Roblox ouvert : Background / Window / Off
+        "private_server": "",           # lien de serveur privé (facultatif)
         # --- spécifique Linux / Sober ---
         "respawn_delay": 6.0,
         "spawn_mode": "auto",          # auto (détection) / hive / spawn
@@ -162,6 +164,54 @@ def load():
             pass
     defaults["version"] = 2
     return defaults
+
+
+# ---- import / export ----
+PERSONAL_KEYS = ("webhook_url", "private_server")       # jamais exportés sans le demander
+RUNTIME_KEYS = ("collect_last", "mob_last", "quests_done", "version")
+
+
+def export_data(cfg, include_personal=False):
+    """Réglages à partager : sans tes données perso ni l'état en cours (temps de recharge…)."""
+    data = copy.deepcopy(cfg)
+    for k in RUNTIME_KEYS:
+        data.pop(k, None)
+    if not include_personal:
+        for k in PERSONAL_KEYS:
+            data.pop(k, None)
+    for group in ("collects", "boosters"):
+        for v in data.get(group, {}).values():
+            if isinstance(v, dict):
+                v.pop("last", None)
+    for v in data.get("quests", {}).values():
+        if isinstance(v, dict):
+            v.pop("progress", None)
+            v.pop("last", None)
+    for c in data.get("custom_collects", []):
+        if isinstance(c, dict):
+            c.pop("last", None)
+    return {"natrux_settings": 1, "settings": data}
+
+
+def import_data(cfg, payload, include_personal=False):
+    """Fusionne un fichier exporté dans les réglages actuels. Renvoie les nouveaux réglages."""
+    if not isinstance(payload, dict) or payload.get("natrux_settings") != 1 \
+            or not isinstance(payload.get("settings"), dict):
+        raise ValueError("this isn't a Natrux settings file")
+    data = copy.deepcopy(payload["settings"])
+    for k in RUNTIME_KEYS:
+        data.pop(k, None)
+    if not include_personal:
+        for k in PERSONAL_KEYS:
+            data.pop(k, None)
+    defaults = _defaults()
+    data = {k: v for k, v in data.items() if k in defaults}         # clés inconnues ignorées
+    new = _merge(cfg, data)
+    for i, slot in enumerate(new.get("field_slots", [])):
+        if not isinstance(slot, dict) or slot.get("field") not in FIELDS:
+            raise ValueError("a field in this file is unknown")
+        new["field_slots"][i] = _merge(field_slot_from_defaults(slot["field"], slot.get("enabled", False)), slot)
+    return new
 
 
 def save(cfg):

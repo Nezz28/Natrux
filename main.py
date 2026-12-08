@@ -6,11 +6,13 @@ F1 démarrer · F2 pause · F3 arrêter · F8 lancer l'action en attente · F9 f
 import math
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
+import json
 
 try:
     import customtkinter as ctk
@@ -27,6 +29,7 @@ from core import config as C
 from core import natro
 from core import background, pwcapture
 from core import quests as Q
+from core.icons import field_icon
 from core.inputs import InputListener, VirtualKeyboard, pretty
 from core.macro import Engine
 from core.screen import BACKENDS, BagMeter, Screen
@@ -207,14 +210,10 @@ class App:
     PAGES = [
         ("gather", "Gather", "Fields, patterns and sprinklers — Natro settings"),
         ("hive", "Hive", "Hive slot, movement, gear"),
-        ("collect", "Collect", "Clock, dispensers and boosters"),
+        ("collect", "Collect", "Clock, dispensers, boosters and hotbar items"),
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
-        ("hotbar", "Hotbar", "Automatic hotbar item use"),
         ("paths", "Paths", "Built-in Natro paths and custom paths"),
-        ("calib", "Detection", "Screen reading, game area, bag"),
-        ("settings", "Settings", "Delays, capture, keys and Discord"),
-        ("log", "Log", "Live game view (background mode) and everything the macro does"),
-        ("about", "About", "Who made Natrux, credits and license"),
+        ("settings", "Settings", "General, detection, background mode, log and about"),
     ]
 
     def __init__(self, root):
@@ -308,7 +307,7 @@ class App:
     # ---------------- structure ----------------
     def _build(self):
         ctk.set_appearance_mode("dark")
-        self.root.title(APP_TITLE)
+        self.root.title(f"{APP_TITLE} v{APP_VERSION}")
         self.root.geometry("1180x760")
         self.root.minsize(1060, 680)
         self.root.configure(fg_color=BG)
@@ -329,7 +328,7 @@ class App:
         names = ctk.CTkFrame(brand, fg_color="transparent")
         names.pack(side="left", padx=12)
         label(names, "Natrux", 18, TEXT, True).pack(anchor="w")
-        label(names, "Bee Swarm · Linux", 12).pack(anchor="w")
+        label(names, f"v{APP_VERSION} · Linux", 12).pack(anchor="w")
 
         dot = ctk.CTkImage(hexagon(28, HONEY), size=(9, 9))
         dot_off = ctk.CTkImage(hexagon(28, "#4a4a55"), size=(9, 9))
@@ -423,18 +422,16 @@ class App:
         self.content = ctk.CTkFrame(main, fg_color="transparent")
         self.content.pack(fill="both", expand=True, padx=16, pady=(6, 16))
         builders = {
-            "gather": self._page_gather, "hive": self._page_hive, "collect": self._page_collect,
-            "quests": self._page_quests,
-            "hotbar": self._page_hotbar, "paths": self._page_paths, "calib": self._page_calib,
-            "settings": self._page_settings, "log": self._page_log, "about": self._page_about,
+            "gather": self._page_gather, "hive": self._page_hive,
+            "collect": lambda p: (self._page_collect(p), self._page_hotbar(p)),
+            "quests": self._page_quests, "paths": self._page_paths, "settings": self._page_settings,
         }
+        self.scrollables = []
         for key, _, _ in self.PAGES:
-            if key == "log":
+            if key == "settings":
                 frame = ctk.CTkFrame(self.content, fg_color="transparent")
             else:
-                frame = ctk.CTkScrollableFrame(self.content, fg_color="transparent",
-                                               scrollbar_button_color=CARD_2,
-                                               scrollbar_button_hover_color=BORDER)
+                frame = self.scroll_frame(self.content)
             builders[key](frame)
             self.pages[key] = frame
         self.current_page = None
@@ -445,20 +442,30 @@ class App:
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.root.bind_all(seq, self._on_wheel)
 
+    def scroll_frame(self, master):
+        f = ctk.CTkScrollableFrame(master, fg_color="transparent", scrollbar_button_color=CARD_2,
+                                   scrollbar_button_hover_color=BORDER)
+        self.scrollables.append(f)
+        return f
+
     def _on_wheel(self, event):
-        page = self.pages.get(self.current_page)
-        canvas = getattr(page, "_parent_canvas", None)
-        if canvas is None:                      # page Journal : la zone de texte gère sa molette
-            return
         try:
             under = self.root.tk.call("winfo", "containing", event.x_root, event.y_root)
             if not under or self.root.tk.call("winfo", "class", under) == "Menu":
                 return
         except tk.TclError:
             return
-        under, base = str(under), str(page._parent_frame)
-        if under != base and not under.startswith(base + "."):
-            return                              # souris hors de la page (barre latérale, en-tête…)
+        under = str(under)
+        # zone défilante visible la plus « profonde » sous la souris (page, ou onglet de Settings)
+        target = None
+        for f in self.scrollables:
+            base = str(f._parent_frame)
+            if (under == base or under.startswith(base + ".")) and f._parent_frame.winfo_ismapped():
+                if target is None or len(base) > len(str(target._parent_frame)):
+                    target = f
+        if target is None:                      # Log (zone de texte), barre latérale, en-tête…
+            return
+        canvas = target._parent_canvas
         if event.num == 4:
             steps = -1
         elif event.num == 5:
@@ -526,8 +533,12 @@ class App:
             ctk.CTkLabel(head, text=str(i + 1), width=30, height=30, corner_radius=9, fg_color=HONEY_DARK,
                          text_color=HONEY, font=font(14, True)).pack(side="left")
             label(head, f"Field {i + 1}", 15, TEXT, True).pack(side="left", padx=(10, 14))
-            self.option(head, slot, "field", C.FIELDS, 170,
-                        command=lambda i=i: self._field_changed(i)).pack(side="left")
+            ctk.CTkLabel(head, text="", image=ctk.CTkImage(field_icon(slot["field"], 96), size=(30, 30))
+                         ).pack(side="left", padx=(0, 8))
+            menu = self.option(head, slot, "field", C.FIELDS, 170,
+                               command=lambda i=i: self._field_changed(i))
+            menu.pack(side="left")
+            self._field_menu_icons(menu)
             self.add_badge(head, ("slot", i)).pack(side="left", padx=12)
             self.switch(head, slot, "enabled", "Enabled").pack(side="right")
             small_button(head, "Natro defaults", lambda i=i: self._field_changed(i), width=110).pack(side="right", padx=12)
@@ -569,6 +580,17 @@ class App:
             "until the time limit or a full bag → walk back (or reset) → convert."))
         tip.pack(fill="x", padx=12, pady=6)
         self.refresh_paths()
+
+    def _field_menu_icons(self, menu):
+        """Icône de chaque champ dans la liste déroulante."""
+        if not hasattr(self, "_menu_photos"):
+            self._menu_photos = {f: ImageTk.PhotoImage(field_icon(f, 22)) for f in C.FIELDS}
+        try:
+            dd = menu._dropdown_menu
+            for idx, f in enumerate(C.FIELDS):
+                dd.entryconfigure(idx, image=self._menu_photos[f], compound="left")
+        except (AttributeError, tk.TclError):
+            pass
 
     def _field_changed(self, i):
         slot = self.cfg["field_slots"][i]
@@ -793,6 +815,8 @@ class App:
             tile.grid(row=i // cols, column=i % cols, padx=6, pady=6, sticky="nsew")
             top = ctk.CTkFrame(tile, fg_color="transparent")
             top.pack(fill="x", padx=14, pady=(12, 8))
+            ctk.CTkLabel(top, text="", image=ctk.CTkImage(field_icon(name, 96), size=(26, 26))
+                         ).pack(side="left", padx=(0, 8))
             label(top, name, 14, TEXT, True).pack(side="left")
             b = self.add_badge(top, ("custom", name))
             b.pack(side="right")
@@ -1003,7 +1027,7 @@ class App:
         self._delayed_grab(done)
 
     # ---------------- page Réglages ----------------
-    def _page_settings(self, page):
+    def _settings_general(self, page):
         top = ctk.CTkFrame(page, fg_color="transparent")
         top.pack(fill="x", padx=6)
         top.grid_columnconfigure((0, 1), weight=1, uniform="r")
@@ -1024,21 +1048,11 @@ class App:
             label(t, sub, 11).pack(anchor="w")
             self.stepper(game.body, self.cfg, key, lo, hi, step, cast).grid(row=r, column=1, sticky="e")
 
-        other = Card(top, "Capture & Discord")
-        other.grid(row=0, column=1, sticky="nsew", padx=6, pady=6)
-        label(other.body, "Screenshot tool", 13, TEXT, True).pack(anchor="w")
-        label(other.body, "“auto” uses PipeWire screen sharing on Wayland (like OBS)", 11).pack(anchor="w")
-        self.option(other.body, self.cfg, "capture_backend", BACKENDS, 220,
-                    command=self._update_calib_info).pack(anchor="w", pady=(6, 14))
-        btns = ctk.CTkFrame(other.body, fg_color="transparent")
-        btns.pack(anchor="w", pady=(0, 14))
-        small_button(btns, "Test capture", lambda: (self.show_page("calib"), self.vision_test()),
-                     width=150).pack(side="left")
-        small_button(btns, "Share screen again", self.reshare_screen, width=170).pack(side="left", padx=8)
-        label(other.body, "Check the bag every (s)", 13, TEXT, True).pack(anchor="w")
-        self.stepper(other.body, self.cfg, "bag_check_interval_s", 0.5, 30, 0.5, float).pack(anchor="w", pady=(6, 14))
-        label(other.body, "Discord webhook (optional)", 13, TEXT, True).pack(anchor="w")
-        entry = ctk.CTkEntry(other.body, height=32, corner_radius=8, fg_color=CARD_2,
+        disc = Card(top, "Discord")
+        disc.grid(row=0, column=1, sticky="nsew", padx=6, pady=6)
+        label(disc.body, "Webhook (optional)", 13, TEXT, True).pack(anchor="w")
+        label(disc.body, "Status messages: start, each cycle, stop", 11).pack(anchor="w")
+        entry = ctk.CTkEntry(disc.body, height=32, corner_radius=8, fg_color=CARD_2,
                              border_color=BORDER, text_color=TEXT,
                              placeholder_text="https://discord.com/api/webhooks/…")
         if self.cfg["webhook_url"]:
@@ -1051,31 +1065,14 @@ class App:
         entry.bind("<FocusOut>", wh)
         entry.pack(fill="x", pady=(6, 0))
 
-        bg = Card(page, "Background mode (gamescope)", (
-            "Plays Roblox in its own virtual screen: the macro sends keys and clicks there, not to your "
-            "desktop, so you can keep using your PC. Close your normal Roblox first. F1 / F2 / F3 work "
-            "from anywhere."))
-        bg.pack(fill="x", padx=12, pady=6)
-        row = ctk.CTkFrame(bg.body, fg_color="transparent")
+        io = Card(page, "Import / export settings", (
+            "Save all your macro settings to a file (backup, or to share your setup), or load them back. "
+            "Your Discord webhook and private server link are only included if you say so."))
+        io.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(io.body, fg_color="transparent")
         row.pack(fill="x")
-        for title, make in [
-            ("Game resolution", lambda m: self.option(m, self.cfg, "bg_resolution",
-                                                      ["1280x720", "1600x900", "1920x1080", "2560x1440"], 130)),
-        ]:
-            cell = ctk.CTkFrame(row, fg_color="transparent")
-            cell.pack(side="left", padx=(0, 26))
-            label(cell, title, 12).pack(anchor="w", pady=(0, 4))
-            make(cell).pack(anchor="w")
-        sws = ctk.CTkFrame(row, fg_color="transparent")
-        sws.pack(side="left", pady=(18, 0))
-        self.switch(sws, self.cfg, "bg_visible", "Show the game window").pack(side="left", padx=(0, 20))
-        self.switch(sws, self.cfg, "bg_join", "Join Bee Swarm automatically").pack(side="left")
-        btns = ctk.CTkFrame(bg.body, fg_color="transparent")
-        btns.pack(fill="x", pady=(12, 0))
-        small_button(btns, "Start game in background", self.bg_start, primary=True, width=200).pack(side="left")
-        small_button(btns, "Stop", self.bg_stop, danger=True, width=80).pack(side="left", padx=8)
-        self.bg_info = label(btns, "Off", 12)
-        self.bg_info.pack(side="left", padx=12)
+        small_button(row, "Export settings…", self.export_settings, primary=True, width=150).pack(side="left")
+        small_button(row, "Import settings…", self.import_settings, width=150).pack(side="left", padx=8)
 
         keys = Card(page, "Game keys", (
             "If your character goes the wrong way, click “Detect”, then press the "
@@ -1118,6 +1115,147 @@ class App:
             self.status("Ready")
         threading.Thread(target=worker, daemon=True).start()
 
+    def export_settings(self):
+        personal = self.cfg.get("webhook_url") or self.cfg.get("private_server")
+        include = bool(personal) and messagebox.askyesno(
+            APP_TITLE, "Also export your Discord webhook and private server link?\n\n"
+                       "Say No if you want to share this file with someone.")
+        path = filedialog.asksaveasfilename(parent=self.root, title="Export Natrux settings",
+                                            defaultextension=".json", initialfile="natrux-settings.json",
+                                            filetypes=[("Natrux settings", "*.json")])
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(C.export_data(self.cfg, include), f, indent=2, ensure_ascii=False)
+        except OSError as exc:
+            messagebox.showerror(APP_TITLE, f"Couldn't save the file:\n{exc}")
+            return
+        self.log(f"Settings exported to {path}" + (" (with personal data)." if include else "."))
+
+    def import_settings(self):
+        if self.engine and self.engine.is_alive():
+            messagebox.showinfo(APP_TITLE, "Stop the macro first (F3).")
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="Import Natrux settings",
+                                          filetypes=[("Natrux settings", "*.json"), ("All files", "*")])
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                payload = json.load(f)
+            s = payload.get("settings", {}) if isinstance(payload, dict) else {}
+            include = any(s.get(k) for k in C.PERSONAL_KEYS) and messagebox.askyesno(
+                APP_TITLE, "This file contains a Discord webhook and/or a private server link.\n"
+                           "Import them too? (only if the file is yours)")
+            new = C.import_data(self.cfg, payload, include)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(APP_TITLE, f"Couldn't import these settings:\n{exc}")
+            return
+        self.cfg.clear()
+        self.cfg.update(new)
+        self.save_now()
+        self.log(f"Settings imported from {path}.")
+        if messagebox.askyesno(APP_TITLE, "Settings imported. Restart Natrux now to apply them everywhere?"):
+            self.restart()
+
+    def restart(self):
+        self.on_close(destroy=False)
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+
+    def _settings_detection(self, page):
+        cap = Card(page, "Screen capture")
+        cap.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(cap.body, fg_color="transparent")
+        row.pack(fill="x")
+        cell = ctk.CTkFrame(row, fg_color="transparent")
+        cell.pack(side="left", padx=(0, 26))
+        label(cell, "Screenshot tool", 12).pack(anchor="w", pady=(0, 4))
+        self.option(cell, self.cfg, "capture_backend", BACKENDS, 220,
+                    command=self._update_calib_info).pack(anchor="w")
+        cell = ctk.CTkFrame(row, fg_color="transparent")
+        cell.pack(side="left", padx=(0, 26))
+        label(cell, "Check the bag every (s)", 12).pack(anchor="w", pady=(0, 4))
+        self.stepper(cell, self.cfg, "bag_check_interval_s", 0.5, 30, 0.5, float).pack(anchor="w")
+        small_button(row, "Share screen again", self.reshare_screen, width=170).pack(side="left", pady=(18, 0))
+        label(cap.body, "“auto” uses PipeWire screen sharing on Wayland (like OBS), or the game screen in "
+                        "background mode.", 11).pack(anchor="w", pady=(10, 0))
+        self._page_calib(page)
+
+    def _settings_background(self, page):
+        bg = Card(page, "Background mode (gamescope)", (
+            "Plays Roblox in its own virtual screen: the macro sends keys and clicks there, not to your "
+            "desktop, so you can keep using your PC. Close your normal Roblox first. F1 / F2 / F3 work "
+            "from anywhere."))
+        bg.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(bg.body, fg_color="transparent")
+        row.pack(fill="x")
+        for title, make in [
+            ("Game resolution", lambda m: self.option(m, self.cfg, "bg_resolution",
+                                                      ["1280x720", "1600x900", "1920x1080", "2560x1440"], 130)),
+        ]:
+            cell = ctk.CTkFrame(row, fg_color="transparent")
+            cell.pack(side="left", padx=(0, 26))
+            label(cell, title, 12).pack(anchor="w", pady=(0, 4))
+            make(cell).pack(anchor="w")
+        sws = ctk.CTkFrame(row, fg_color="transparent")
+        sws.pack(side="left", pady=(18, 0))
+        self.switch(sws, self.cfg, "bg_visible", "Show the game window").pack(side="left", padx=(0, 20))
+        self.switch(sws, self.cfg, "bg_join", "Join Bee Swarm automatically").pack(side="left")
+        al = ctk.CTkFrame(bg.body, fg_color="transparent")
+        al.pack(fill="x", pady=(12, 0))
+        label(al, "F1 when Roblox isn't open: start it", 12).pack(side="left", padx=(0, 10))
+        self.segmented(al, self.cfg, "autolaunch", ["Background", "Window", "Off"]).pack(side="left")
+        label(bg.body, "Private server link (optional)", 12).pack(anchor="w", pady=(12, 4))
+        ps = ctk.CTkEntry(bg.body, height=32, corner_radius=8, fg_color=CARD_2, border_color=BORDER,
+                          text_color=TEXT, placeholder_text="https://www.roblox.com/share?code=…&type=Server")
+        if self.cfg.get("private_server"):
+            ps.insert(0, self.cfg["private_server"])
+
+        def ps_changed(_=None):
+            self.cfg["private_server"] = ps.get().strip()
+            self.schedule_save()
+        ps.bind("<KeyRelease>", ps_changed)
+        ps.bind("<FocusOut>", ps_changed)
+        ps.pack(fill="x")
+        label(bg.body, "Empty = a public Bee Swarm server. Used when “Join Bee Swarm automatically” is on.",
+              11).pack(anchor="w", pady=(2, 0))
+        btns = ctk.CTkFrame(bg.body, fg_color="transparent")
+        btns.pack(fill="x", pady=(12, 0))
+        small_button(btns, "Start game in background", self.bg_start, primary=True, width=200).pack(side="left")
+        small_button(btns, "Stop", self.bg_stop, danger=True, width=80).pack(side="left", padx=8)
+        self.bg_info = label(btns, "Off", 12)
+        self.bg_info.pack(side="left", padx=12)
+
+
+    def _page_settings(self, page):
+        tv = ctk.CTkTabview(page, fg_color=BG, corner_radius=0, anchor="w",
+                            segmented_button_fg_color=CARD_2, segmented_button_selected_color=SEL,
+                            segmented_button_selected_hover_color=SEL_HOVER,
+                            segmented_button_unselected_color=CARD_2,
+                            segmented_button_unselected_hover_color=BORDER, text_color=TEXT)
+        tv.pack(fill="both", expand=True)
+        try:
+            tv._segmented_button.configure(font=font(13, True), height=32)
+        except (AttributeError, ValueError):
+            pass
+        self.settings_tabs = tv
+        for name, build in [("General", self._settings_general), ("Detection", self._settings_detection),
+                            ("Background", self._settings_background), ("Log", self._page_log),
+                            ("About", self._page_about)]:
+            tab = tv.add(name)
+            if name == "Log":
+                frame = ctk.CTkFrame(tab, fg_color="transparent")
+            else:
+                frame = self.scroll_frame(tab)
+            frame.pack(fill="both", expand=True)
+            build(frame)
+        tv.set("General")
+
+    def open_settings(self, tab):
+        self.show_page("settings")
+        self.settings_tabs.set(tab)
+
     def detect_key(self, action):
         self.log(f"Press the key you use in the game for “{C.KEY_LABELS[action]}”…")
         self.status("Waiting for a key…")
@@ -1129,7 +1267,7 @@ class App:
         card = ctk.CTkFrame(page, fg_color=CARD, corner_radius=14, border_width=1, border_color=BORDER)
         card.pack(fill="x", padx=12, pady=6)
         self.preview = ctk.CTkLabel(card, text="The live game view appears here in background mode "
-                                               "(Settings → Background mode).",
+                                               "(Settings → Background).",
                                     text_color=MUTED, font=font(12), height=48)
         self.preview.pack(padx=12, pady=8)
         self._preview_busy = False
@@ -1178,7 +1316,8 @@ class App:
     # ---------------- aperçu du jeu (mode arrière-plan) ----------------
     def _preview_tick(self):
         s = background.session()
-        if s.ready and getattr(self, "current_page", None) == "log" and not self._preview_busy:
+        if (s.ready and getattr(self, "current_page", None) == "settings"
+                and self.settings_tabs.get() == "Log" and not self._preview_busy):
             self._preview_busy = True
 
             def worker():
@@ -1192,7 +1331,7 @@ class App:
         elif not s.ready and self._preview_on:
             self._preview_on = False
             self.preview.configure(image=None, text="The live game view appears here in background mode "
-                                                    "(Settings → Background mode).", height=48)
+                                                    "(Settings → Background).", height=48)
         self.root.after(1000, self._preview_tick)
 
     def _show_preview(self, img):
@@ -1238,7 +1377,7 @@ class App:
         return Screen(self.cfg["capture_backend"])
 
     # ---------------- mode arrière-plan ----------------
-    def bg_start(self):
+    def bg_start(self, then=None):
         s = background.session()
         if s.running:
             self.log("The game screen is already running.")
@@ -1254,16 +1393,26 @@ class App:
             w, h = (int(v) for v in self.cfg.get("bg_resolution", "1280x720").split("x"))
         except ValueError:
             w, h = 1280, 720
+        try:
+            url = background.join_link(self.cfg.get("private_server", ""))
+        except ValueError as exc:
+            messagebox.showerror(APP_TITLE, f"Private server link: {exc}.\n"
+                                 "Copy the link from the game page → Servers → your private server → Copy link.")
+            return
+        if self.cfg.get("private_server", "").strip() and self.cfg.get("bg_join", True):
+            self.log("Joining your private server.")
         self.status("Starting the game screen…")
         self._bg_text("Starting… (Roblox can take a minute)")
 
         def worker():
             try:
                 s.start(w, h, visible=self.cfg.get("bg_visible", True), log=self.log,
-                        join_bss=self.cfg.get("bg_join", True))
+                        join_bss=self.cfg.get("bg_join", True), join_url=url)
                 self.log("Background mode on: the macro now plays in the game screen. "
                          "Press F1 when Bee Swarm is loaded.")
                 self.q.put(("call", lambda: self._bg_text(f"Running · {w}x{h} · F1 to start the macro")))
+                if then:
+                    self.q.put(("call", then))
             except Exception as exc:  # noqa: BLE001
                 self.log(f"[!] Background mode failed: {exc}")
                 self.q.put(("call", lambda: self._bg_text(f"Failed: {exc}")))
@@ -1382,8 +1531,24 @@ class App:
             self.refresh_paths()
 
     # ---------------- contrôle ----------------
-    def start(self):
-        if self._busy() or not self._need_kb():
+    def game_running(self):
+        """Roblox (Sober) est-il ouvert ? (écran de gamescope, ou fenêtre normale)"""
+        if background.session().running:
+            return True
+        try:
+            r = subprocess.run(["pgrep", "-f", background.SOBER], capture_output=True, timeout=5)
+            return r.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return True                          # dans le doute, on ne relance pas le jeu
+
+    def start(self, wait_for_game=False):
+        if self._busy():
+            return
+        mode = self.cfg.get("autolaunch", "Background")
+        if not wait_for_game and mode != "Off" and not self.game_running():
+            self.launch_game_then_start(mode)
+            return
+        if not self._need_kb():
             return
         self.save_now()
         self.pending = None
@@ -1391,8 +1556,32 @@ class App:
         self.log("Starting the macro.")
         self.engine = Engine(self.cfg, self.input_dev(), self.make_screen(), self.log,
                              self.status, on_finish=lambda e: self.status("Stopped"),
-                             save_cfg=lambda: self.q.put(("call", self.save_now)))
+                             save_cfg=lambda: self.q.put(("call", self.save_now)),
+                             wait_for_game=wait_for_game)
         self.engine.start()
+
+    def launch_game_then_start(self, mode):
+        """F1 alors que Roblox n'est pas ouvert : on lance le jeu, puis la macro attend qu'il soit chargé."""
+        if mode == "Background" and background.check():
+            self.log("[!] Background mode isn't available (" + ", ".join(background.check())
+                     + "): opening Roblox in a normal window instead.")
+            mode = "Window"
+        if mode == "Background":
+            self.log("Roblox isn't open: starting it in the background, the macro will follow.")
+            self.bg_start(then=lambda: self.start(wait_for_game=True))
+            return
+        try:
+            url = background.join_link(self.cfg.get("private_server", ""))
+        except ValueError:
+            url = background.BSS_URL
+        self.log("Roblox isn't open: starting it, the macro will start once Bee Swarm has loaded.")
+        try:
+            subprocess.Popen(["flatpak", "run", background.SOBER, url], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as exc:
+            self.log(f"[!] Couldn't start Roblox: {exc}")
+            return
+        self.start(wait_for_game=True)
 
     def pause(self):
         if self.engine and self.engine.is_alive():
@@ -1505,10 +1694,10 @@ class App:
         if self.listener.error:
             self.log("[!] Hotkeys disabled: " + self.listener.error)
         self.log("Welcome! Paths, patterns and settings come from Natro Macro (NatroTeam, GPL v3).")
-        self.log("Start with the Hive page (hive slot, speed), then Detection → Test.")
+        self.log("Start with the Hive page (hive slot, speed), then Settings → Detection → Test.")
         self.log(f"Screenshot tool detected: {Screen(self.cfg['capture_backend']).backend}")
 
-    def on_close(self):
+    def on_close(self, destroy=True):
         self.stop()
         self.save_now()
         self.listener.stop()
@@ -1519,7 +1708,8 @@ class App:
             pass
         if self.kb:
             self.kb.close()
-        self.root.destroy()
+        if destroy:
+            self.root.destroy()
 
 
 def main():

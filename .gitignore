@@ -7,3 +7,6 @@ paths/
 # Python cache
 __pycache__/
 *.pyc
+
+# Your own field images (game assets: keep them on your PC, don't publish them)
+assets/fields/
