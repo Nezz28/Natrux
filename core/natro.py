@@ -82,7 +82,10 @@ def script(kind, name):
         else:
             folder = os.path.join(NATRO_DIR, "paths")
             wanted = f"{kind}-{name}.ahk".lower()
-            match = [f for f in os.listdir(folder) if f.lower() == wanted]
+            try:
+                match = [f for f in os.listdir(folder) if f.lower() == wanted]
+            except OSError:                      # dossier natro/paths absent (téléchargement incomplet)
+                return None
             if not match:
                 return None
             path = os.path.join(folder, match[0])

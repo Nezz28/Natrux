@@ -1,12 +1,12 @@
 # Personal settings, tokens, logs and debug screenshots (never publish these)
-settings/
+/settings/
 
-# Paths recorded by the user
-paths/
+# Paths recorded by the user (only the top-level folder: natro/paths/ IS published)
+/paths/
 
 # Python cache
 __pycache__/
 *.pyc
 
 # Your own field images (game assets: keep them on your PC, don't publish them)
-assets/fields/
+/assets/fields/
