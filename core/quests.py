@@ -1,0 +1,444 @@
+"""Quêtes répétables, reprises de Natro Macro : Black Bear, Polar Bear, Bucko Bee, Riley Bee.
+
+Comme Natro :
+1. on ouvre le journal des quêtes et on cherche l'en-tête du PNJ (images de Natro) ;
+2. on lit le titre de la quête en cours et la couleur de chaque barre d'objectif ;
+3. quête finie (ou aucune quête) → on va voir le PNJ (trajet gtq de Natro), E, on passe le dialogue ;
+4. sinon on choisit le champ du premier objectif à faire et la macro va y récolter.
+
+Objectifs gérés : récolter dans un champ ou une couleur (rouge / bleu / blanc / n'importe où),
+tuer des monstres (en récoltant dans leur champ : les abeilles les attaquent), prendre un
+booster bleu / rouge. Pas encore gérés : nourrir une abeille, Ant Challenge.
+"""
+import time
+
+from . import config as C
+from .vision import find, template
+
+# Quêtes de Natro Macro (natro_macro.ahk : PolarBear, BlackBear, BuckoBee, RileyBee).
+# Chaque objectif : (numéro de la barre dans le journal, action, cible).
+QUESTS = {
+    "polar": {
+        "Aromatic Pie": [(3, "Kill", "Mantis"), (4, "Kill", "Ladybugs"), (1, "Collect", "Rose"), (2, "Collect", "Pine Tree")],
+        "Beetle Brew": [(3, "Kill", "Ladybugs"), (4, "Kill", "RhinoBeetles"), (1, "Collect", "Pineapple"), (2, "Collect", "Dandelion")],
+        "Candied Beetles": [(3, "Kill", "RhinoBeetles"), (1, "Collect", "Strawberry"), (2, "Collect", "Blue Flower")],
+        "Exotic Salad": [(1, "Collect", "Cactus"), (2, "Collect", "Rose"), (3, "Collect", "Blue Flower"), (4, "Collect", "Clover")],
+        "Extreme Stir-Fry": [(6, "Kill", "Werewolf"), (5, "Kill", "Scorpions"), (4, "Kill", "Spider"), (1, "Collect", "Cactus"), (2, "Collect", "Bamboo"), (3, "Collect", "Dandelion")],
+        "High Protein": [(4, "Kill", "Spider"), (3, "Kill", "Scorpions"), (2, "Kill", "Mantis"), (1, "Collect", "Sunflower")],
+        "Ladybug Poppers": [(2, "Kill", "Ladybugs"), (1, "Collect", "Blue Flower")],
+        "Mantis Meatballs": [(2, "Kill", "Mantis"), (1, "Collect", "Pine Tree")],
+        "Prickly Pears": [(1, "Collect", "Cactus")],
+        "Pumpkin Pie": [(3, "Kill", "Mantis"), (1, "Collect", "Pumpkin"), (2, "Collect", "Sunflower")],
+        "Scorpion Salad": [(2, "Kill", "Scorpions"), (1, "Collect", "Rose")],
+        "Spiced Kebab": [(3, "Kill", "Werewolf"), (1, "Collect", "Clover"), (2, "Collect", "Bamboo")],
+        "Spider Pot-Pie": [(2, "Kill", "Spider"), (1, "Collect", "Mushroom")],
+        "Spooky Stew": [(4, "Kill", "Werewolf"), (3, "Kill", "Spider"), (1, "Collect", "Spider"), (2, "Collect", "Mushroom")],
+        "Strawberry Skewers": [(3, "Kill", "Scorpions"), (1, "Collect", "Strawberry"), (2, "Collect", "Bamboo")],
+        "Teriyaki Jerky": [(3, "Kill", "Werewolf"), (1, "Collect", "Pineapple"), (2, "Collect", "Spider")],
+        "Thick Smoothie": [(1, "Collect", "Strawberry"), (2, "Collect", "Pumpkin")],
+        "Trail Mix": [(1, "Collect", "Sunflower"), (2, "Collect", "Pineapple"), (1, "Collect", "Pineapple"), (2, "Collect", "Strawberry"), (3, "Kill", "RhinoBeetles")],
+        "Mashed Blooms": [(1, "Collect", "Pumpkin"), (2, "Collect", "Spider"), (3, "Collect", "Bamboo"), (4, "Kill", "Spider")],
+        "Petal Tabbouleh": [(1, "Collect", "Pineapple"), (2, "Collect", "Strawberry"), (3, "Kill", "RhinoBeetles")],
+    },
+    "black": {
+        "Just White": [(1, "Collect", "White")],
+        "Just Red": [(1, "Collect", "Red")],
+        "Just Blue": [(1, "Collect", "Blue")],
+        "A Bit Of Both": [(1, "Collect", "Red"), (2, "Collect", "Blue")],
+        "Any Pollen": [(1, "Collect", "Any")],
+        "The Whole Lot": [(1, "Collect", "Red"), (2, "Collect", "Blue"), (3, "Collect", "White")],
+        "Between The Bamboo": [(2, "Collect", "Bamboo"), (1, "Collect", "Blue")],
+        "Play In The Pumpkins": [(2, "Collect", "Pumpkin"), (1, "Collect", "White")],
+        "Plundering Pineapples": [(2, "Collect", "Pineapple"), (1, "Collect", "Any")],
+        "Stroll In The Strawberries": [(2, "Collect", "Strawberry"), (1, "Collect", "Red")],
+        "Mid-Level Mission": [(1, "Collect", "Spider"), (2, "Collect", "Strawberry"), (3, "Collect", "Bamboo")],
+        "Blue Flower Bliss": [(1, "Collect", "Blue Flower")],
+        "Delve Into Dandelions": [(1, "Collect", "Dandelion")],
+        "Fun In The Sunflowers": [(1, "Collect", "Sunflower")],
+        "Mission For Mushrooms": [(1, "Collect", "Mushroom")],
+        "Leisurely Lowlands": [(1, "Collect", "Sunflower"), (2, "Collect", "Dandelion"), (3, "Collect", "Mushroom"), (4, "Collect", "Blue Flower")],
+        "Triple Trek": [(1, "Collect", "Mountain Top"), (2, "Collect", "Pepper"), (3, "Collect", "Coconut")],
+        "Pepper Patrol": [(1, "Collect", "Pepper")],
+    },
+    "bucko": {
+        "Abilities": [(1, "Collect", "Any")],
+        "Bamboo": [(1, "Collect", "Bamboo")],
+        "Bombard": [(4, "Get", "Ant"), (3, "Get", "Ant"), (2, "Kill", "RhinoBeetles"), (1, "Collect", "Any")],
+        "Booster": [(2, "Get", "BlueBoost"), (1, "Collect", "Any")],
+        "Clean-Up": [(1, "Collect", "Blue Flower"), (2, "Collect", "Bamboo"), (3, "Collect", "Pine Tree")],
+        "Extraction": [(1, "Collect", "Clover"), (2, "Collect", "Cactus"), (3, "Collect", "Pumpkin")],
+        "Flowers": [(1, "Collect", "Blue Flower")],
+        "Goo": [(1, "Collect", "Blue")],
+        "Medley": [(2, "Collect", "Bamboo"), (3, "Collect", "Pine Tree"), (1, "Collect", "Any")],
+        "Picnic": [(5, "Get", "Ant"), (4, "Get", "Ant"), (3, "Feed", "Blueberry"), (1, "Collect", "Blue Flower"), (2, "Collect", "Blue")],
+        "Pine Trees": [(1, "Collect", "Pine Tree")],
+        "Pollen": [(1, "Collect", "Blue")],
+        "Scavenge": [(1, "Collect", "Blue"), (3, "Collect", "Blue"), (2, "Collect", "Any")],
+        "Skirmish": [(2, "Kill", "RhinoBeetles"), (1, "Collect", "Blue Flower")],
+        "Tango": [(3, "Kill", "Mantis"), (1, "Collect", "Blue"), (2, "Collect", "Any")],
+        "Tour": [(5, "Kill", "Mantis"), (4, "Kill", "RhinoBeetles"), (1, "Collect", "Blue Flower"), (2, "Collect", "Bamboo"), (3, "Collect", "Pine Tree")],
+        "Petals": [(1, "Collect", "Pine Tree"), (2, "Collect", "Clover"), (3, "Collect", "Pineapple")],
+    },
+    "riley": {
+        "Abilities": [(1, "Collect", "Any")],
+        "Booster": [(2, "Get", "RedBoost"), (1, "Collect", "Any")],
+        "Clean-Up": [(1, "Collect", "Mushroom"), (2, "Collect", "Strawberry"), (3, "Collect", "Rose")],
+        "Extraction": [(1, "Collect", "Clover"), (2, "Collect", "Cactus"), (3, "Collect", "Pumpkin")],
+        "Goo": [(1, "Collect", "Red")],
+        "Medley": [(2, "Collect", "Strawberry"), (3, "Collect", "Rose"), (1, "Collect", "Any")],
+        "Mushrooms": [(1, "Collect", "Mushroom")],
+        "Picnic": [(4, "Get", "Ant"), (3, "Feed", "Strawberry"), (1, "Collect", "Mushroom"), (2, "Collect", "Strawberry")],
+        "Pollen": [(1, "Collect", "Red")],
+        "Rampage": [(3, "Get", "Ant"), (2, "Kill", "Ladybugs"), (1, "Kill", "All")],
+        "Roses": [(1, "Collect", "Rose")],
+        "Scavenge": [(1, "Collect", "Red"), (3, "Collect", "Strawberry"), (2, "Collect", "Any")],
+        "Skirmish": [(2, "Kill", "Ladybugs"), (1, "Collect", "Mushroom")],
+        "Strawberries": [(1, "Collect", "Strawberry")],
+        "Tango": [(3, "Kill", "Scorpions"), (1, "Collect", "Red"), (2, "Collect", "Any")],
+        "Tour": [(5, "Kill", "Scorpions"), (4, "Kill", "Ladybugs"), (1, "Collect", "Mushroom"), (2, "Collect", "Strawberry"), (3, "Collect", "Rose")],
+        "Petals": [(1, "Collect", "Strawberry"), (2, "Collect", "Clover"), (3, "Collect", "Spider")],
+    },
+}
+
+GIVERS = {
+    # id : (nom affiché, images de l'en-tête dans le journal, trajet gtq)
+    "polar": ("Polar Bear", ["polar_bear", "polar_bear2", "polar_bear3"], "polar"),
+    "black": ("Black Bear", ["black_bear"] + [f"black_bear{i}" for i in range(2, 7)], "black"),
+    "bucko": ("Bucko Bee", ["bucko", "bucko2"], "bucko"),
+    "riley": ("Riley Bee", ["riley", "riley2"], "riley"),
+}
+ORDER = ["polar", "black", "bucko", "riley"]          # même ordre que nm_QuestRotate
+
+BLACK_COOLDOWN = 3600                                  # Natro : 1 h entre deux quêtes du Black Bear
+
+# Barres d'objectifs (Natro : QuestBarGapSize, QuestBarSize, QuestBarInset)
+BAR_GAP, BAR_SIZE, BAR_INSET = 10, 50, 16
+INCOMPLETE = [0xF46C55, 0x6EFF60]
+NEUTRAL = [0x96C3DE, 0xE5F0F7, 0x1B2A35]               # bordure, barre de titre, texte
+COLOR_TOL = 12
+
+# Monstres : temps de réapparition (nm_Bugrun) et champs où ils apparaissent
+MOBS = {
+    "Ladybugs": (330, ["Strawberry", "Mushroom", "Clover"]),
+    "RhinoBeetles": (330, ["Blue Flower", "Clover", "Bamboo", "Pineapple"]),
+    "Spider": (1830, ["Spider"]),
+    "Mantis": (1230, ["Pineapple", "Pine Tree"]),
+    "Scorpions": (1230, ["Rose"]),
+    "Werewolf": (3600, ["Pumpkin"]),
+}
+MOBS["All"] = MOBS["Ladybugs"]
+
+
+def color_field(color, bees):
+    """Champ choisi par Natro pour une couleur de pollen, selon le nombre d'abeilles."""
+    if color == "red":
+        return "Pepper" if bees >= 35 else "Rose" if bees >= 15 else "Strawberry" if bees >= 5 else "Mushroom"
+    if color == "blue":
+        return "Pine Tree" if bees >= 15 else "Bamboo" if bees >= 5 else "Blue Flower"
+    if color == "white":
+        return "Pineapple" if bees >= 10 else "Spider" if bees >= 5 else "Sunflower"
+    return None
+
+
+def _near(rgb, colors):
+    for c in colors:
+        if all(abs(int(rgb[i]) - ((c >> (16 - 8 * i)) & 255)) <= COLOR_TOL for i in range(3)):
+            return True
+    return False
+
+
+def _t(name):
+    return template("quests/" + name)
+
+
+class QuestManager:
+    def __init__(self, engine):
+        self.e = engine
+        self.cfg = engine.cfg
+        self.menu_open = False
+
+    # ------------------------------------------------------------ réglages
+    def qcfg(self, giver):
+        q = self.cfg.setdefault("quests", {})
+        return q.setdefault(giver, {"enabled": False, "progress": "", "last": 0})
+
+    def enabled(self):
+        return [g for g in ORDER if self.qcfg(g).get("enabled")]
+
+    # ------------------------------------------------------------ écran
+    def frame(self):
+        f = self.e.frame()
+        if f is None:
+            raise RuntimeError("no screen capture")
+        return f
+
+    def sub(self, f, x, y, w, h):
+        return self.e.vision.sub(f, x, y, w, h)
+
+    def oy(self, f):
+        return self.e.vision.oy(f)
+
+    def _questlog_open(self, f):
+        return find(self.sub(f, 0, self.oy(f) + 72, 350, 80), _t("questlog"), 2) is not None
+
+    def open_questlog(self):
+        """nm_OpenMenu("questlog") : clic sur l'icône du journal (2e icône en haut à gauche)."""
+        for _ in range(10):
+            f = self.frame()
+            oy = self.oy(f)
+            if self._questlog_open(f):
+                self.menu_open = True
+                return True
+            self.e.click_at(85, oy + 120)
+            self.e.mouse_move(350, oy + 100)
+            self.e.wait(0.5)
+        self.e.warn_once("questlog", "Couldn't open the quest log (top-left menu).")
+        return False
+
+    def close_questlog(self):
+        for _ in range(10):
+            f = self.frame()
+            oy = self.oy(f)
+            if not self._questlog_open(f):
+                break
+            self.e.click_at(85, oy + 120)
+            self.e.mouse_move(350, oy + 100)
+            self.e.wait(0.5)
+        self.menu_open = False
+
+    def _find_header(self, f, giver):
+        H = f.shape[0]
+        top, bottom = 150, max(560, H - 100)
+        area = self.sub(f, 0, top, 310, bottom - top)
+        for name in GIVERS[giver][1]:
+            pos = find(area, _t(name), 50)
+            if pos:
+                return pos[1] + top
+        return None
+
+    def _log_strip(self, f):
+        oy = self.oy(f)
+        return self.sub(f, 30, oy + 180, 30, 400).copy()
+
+    def scroll_to_header(self, giver):
+        """Fait défiler le journal jusqu'à l'en-tête du PNJ. Renvoie (image, y) ou (None, None)."""
+        prev = None
+        for i in range(70):
+            f = self.frame()
+            y = self._find_header(f, giver)
+            if y is not None:
+                return f, y
+            oy = self.oy(f)
+            if i == 0:                         # tout en haut d'abord
+                self.e.scroll_at(30, oy + 200, 50)
+                self.e.wait(0.3)
+                prev = self._log_strip(self.frame())
+                continue
+            self.e.scroll_at(30, oy + 200, -1)
+            self.e.wait(0.5)
+            strip = self._log_strip(self.frame())
+            if prev is not None and strip.shape == prev.shape and abs(strip - prev).max() <= 50:
+                return None, None              # bas du journal atteint
+            prev = strip
+        return None, None
+
+    # ------------------------------------------------------------ lecture d'une quête
+    def read(self, giver):
+        """nm_*QuestProg : renvoie {"name", "steps": [(n, action, cible, état)]} ou None."""
+        if not self.open_questlog():
+            return None
+        f, head_y = self.scroll_to_header(giver)
+        if f is None:
+            return None
+        H = f.shape[0]
+        self.e.mouse_move(350, self.oy(f) + 100)
+        self.e.wait(0.3)
+        f = self.frame()
+        head_y = self._find_header(f, giver) or head_y
+        gap = find(self.sub(f, 0, head_y, 306, H - head_y), _t("questbargap"), 5)
+        if gap is None:
+            return None
+        start = head_y + gap[1]
+        title_area = self.sub(f, 0, start - 30, 306, 30)
+        quest = next((n for n in QUESTS[giver] if find(title_area, _t(n.lower()), 10)), None)
+        if quest is None:
+            self.e.warn_once("qname" + giver, f"{GIVERS[giver][0]}: quest name not recognized.")
+            return None
+        steps = QUESTS[giver][quest]
+        # toute la quête doit être visible (sinon on descend un peu)
+        for _ in range(5):
+            found, y = 0, start
+            for _s in steps:
+                if find(self.sub(f, BAR_INSET, y, 300, BAR_GAP + 1), _t("questbargap"), 5):
+                    found += 1
+                    y += BAR_SIZE
+                else:
+                    break
+            if found >= len(steps):
+                break
+            oy = self.oy(f)
+            self.e.scroll_at(30, oy + 225, -1)
+            self.e.mouse_move(350, oy + 100)
+            self.e.wait(0.5)
+            f = self.frame()
+            hy = self._find_header(f, giver)
+            g2 = find(self.sub(f, 0, hy, 306, H - hy), _t("questbargap"), 5) if hy is not None else None
+            start = hy + g2[1] if g2 else start - 150
+        out = []
+        for n, action, where in steps:
+            x, y = BAR_INSET + 10, BAR_SIZE * (n - 1) + start + BAR_GAP + 5
+            if 0 <= y < H:
+                rgb = f[y, x, :3]
+                state = ("todo" if _near(rgb, INCOMPLETE) else
+                         "unknown" if _near(rgb, NEUTRAL) else "done")
+            else:
+                state = "unknown"
+            out.append((n, action, where, state))
+        return {"name": quest, "steps": out}
+
+    def show(self, giver, prog, note=""):
+        """Texte affiché dans l'onglet Quests."""
+        if prog is None:
+            text = note or "No quest found"
+        else:
+            labels = {"todo": "to do", "done": "done", "unknown": "?"}
+            lines = [prog["name"]]
+            for n, action, where, state in sorted(prog["steps"]):
+                lines.append(f"{action} {'any' if where == 'Any' else where}: {labels[state]}")
+            if note:
+                lines.append(note)
+            text = "\n".join(lines)
+        q = self.qcfg(giver)
+        q["progress"] = text
+        self.e.save_cfg()
+
+    # ------------------------------------------------------------ PNJ
+    def talk(self, giver):
+        """nm_gotoQuestgiver : reset, trajet gtq, E puis clics dans le dialogue."""
+        name = GIVERS[giver][0]
+        if self.menu_open:
+            self.close_questlog()
+        for _attempt in range(2):
+            self.e.reset_character(convert=True)
+            self.e.set_phase(f"Quest: going to {name}")
+            self.e.run_script("gtq", GIVERS[giver][2])
+            for _ in range(2):
+                self.e.wait(0.5)
+                f = self.frame()
+                if not self.e.vision.e_button_high(f):
+                    continue
+                self.e.tap("interact", 0.1)
+                self.e.wait(2)
+                for _ in range(500):
+                    f = self.frame()
+                    H, W = f.shape[:2]
+                    pos = find(self.sub(f, W // 2 - 50, 2 * H // 3, 100, H // 3), _t("dialog"), 10, last=True)
+                    if pos is None:
+                        break
+                    self.e.click_at(W // 2, 2 * H // 3 + pos[1] - 15)
+                    self.e.wait(0.15)
+                self.e.mouse_move(350, self.oy(f) + 100)
+                self.e.log(f"Talked to {name}.")
+                return True
+        self.e.log(f"[!] Couldn't reach {name} (no E prompt).")
+        return False
+
+    # ------------------------------------------------------------ décision
+    def plan(self, giver, prog):
+        """Que faire pour cette quête ? Renvoie ("field", champ), ("any", None), ("boost", id),
+        ("wait", raison) ou ("done", None)."""
+        bees = int(self.cfg.get("hive_bees", 50))
+        todo = [s for s in prog["steps"] if s[3] == "todo"]
+        if not todo:
+            return ("done", None)
+        for n, action, where, _ in todo:            # d'abord la récolte, dans l'ordre de Natro
+            if action != "Collect":
+                continue
+            w = where.lower()
+            if w == "any":
+                return ("any", None)
+            field = color_field(w, bees) or where
+            return ("field", field)
+        mob_last = self.cfg.setdefault("mob_last", {})
+        for n, action, where, _ in todo:
+            if action == "Kill" and where in MOBS:
+                respawn, fields = MOBS[where]
+                if time.time() - mob_last.get(where, 0) >= respawn:
+                    mob_last[where] = time.time()
+                    return ("field", fields[0])
+            elif action == "Get" and where in ("BlueBoost", "RedBoost"):
+                bid = "blue" if where == "BlueBoost" else "red"
+                if self.e.booster_ready(bid):
+                    return ("boost", bid)
+            elif action in ("Get", "Feed"):
+                what = "Ant Challenge" if where == "Ant" else f"feeding {where}"
+                self.e.warn_once(f"q{action}{where}", f"Quest objective not supported yet: {what}.")
+        return ("wait", "waiting for monsters to respawn / unsupported objectives")
+
+    def check(self, giver):
+        """Lit la quête, rend / prend une quête si besoin. Renvoie le plan (voir plan())."""
+        name = GIVERS[giver][0]
+        q = self.qcfg(giver)
+        self.e.set_phase(f"Quest: checking {name}")
+        prog = self.read(giver)
+        finished = prog is None or not any(s[3] == "todo" for s in prog["steps"])
+        if finished:
+            if giver == "black" and time.time() - q.get("last", 0) < BLACK_COOLDOWN:
+                mins = int((BLACK_COOLDOWN - (time.time() - q.get("last", 0))) // 60) + 1
+                self.show(giver, prog, f"Next quest in {mins} min")
+                return ("done", None)
+            if prog is not None:
+                self.e.log(f"{name}: “{prog['name']}” complete, handing it in.")
+            if self.talk(giver):
+                if giver == "black":
+                    q["last"] = time.time()
+                prog = self.read(giver)
+                if prog is not None:
+                    self.e.log(f"{name}: new quest “{prog['name']}”.")
+                    self.cfg["quests_done"] = int(self.cfg.get("quests_done", 0)) + 1
+        self.show(giver, prog)
+        if prog is None:
+            return ("done", None)
+        return self.plan(giver, prog)
+
+    def next_slot(self):
+        """nm_QuestRotate : renvoie un réglage de champ pour la prochaine récolte, ou None."""
+        givers = self.enabled()
+        if not givers:
+            return None
+        if not self.e.vision.available():
+            self.e.warn_once("questvision", "Quests need screen detection (Detection page).")
+            return None
+        if not getattr(self.e.kb, "pointer", None):
+            self.e.warn_once("questpointer", "Quests need the virtual pointer (run install.sh again).")
+            return None
+        field = None
+        try:
+            for giver in givers:
+                kind, arg = self.check(giver)
+                if kind == "boost":
+                    if self.menu_open:
+                        self.close_questlog()
+                    self.e.use_booster(arg)
+                    kind, arg = self.check(giver)
+                if kind == "field":
+                    field = arg
+                    break
+                if kind == "any":
+                    break                          # la récolte normale fait avancer la quête
+        except RuntimeError as exc:
+            self.e.log(f"[!] Quests skipped: {exc}")
+        finally:
+            if self.menu_open:
+                try:
+                    self.close_questlog()
+                except RuntimeError:
+                    self.menu_open = False
+        if not field:
+            return None
+        slot = C.field_slot_from_defaults(field, True)
+        slot["gather_minutes"] = int(self.cfg.get("quest_gather_mins", 5))
+        slot["return_type"] = self.cfg.get("quest_return", "Walk")
+        slot["quest"] = True
+        self.e.log(f"Quest: gathering in {field}.")
+        return slot

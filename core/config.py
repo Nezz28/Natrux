@@ -1,0 +1,205 @@
+"""Réglages de Natrux : chargement / sauvegarde en JSON."""
+import copy
+import json
+import os
+import re
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SETTINGS_DIR = os.path.join(BASE_DIR, "settings")
+PATHS_DIR = os.path.join(BASE_DIR, "paths")
+CONFIG_FILE = os.path.join(SETTINGS_DIR, "config.json")
+
+# Les 17 champs de Bee Swarm Simulator (ordre de Natro)
+FIELDS = [
+    "Sunflower", "Dandelion", "Mushroom", "Blue Flower", "Clover",
+    "Spider", "Strawberry", "Bamboo", "Pineapple", "Stump",
+    "Cactus", "Pumpkin", "Pine Tree", "Rose", "Mountain Top",
+    "Coconut", "Pepper",
+]
+
+HIVE_PATH = "Ruche (conversion)"
+
+
+def field_slot_from_defaults(field, enabled):
+    """Réglages d'un champ = valeurs par défaut de Natro pour ce champ."""
+    from .natro import FIELD_DEFAULTS
+    d = FIELD_DEFAULTS.get(field, {})
+    return {
+        "enabled": enabled,
+        "field": field,
+        "pattern": d.get("pattern", "Squares"),
+        "size": d.get("size", "M"),
+        "width": int(d.get("width", 3)),
+        "shiftlock": bool(d.get("shiftlock", 0)),
+        "invert_fb": bool(d.get("invertFB", 0)),
+        "invert_lr": bool(d.get("invertLR", 0)),
+        "gather_minutes": int(d.get("gathertime", 10)),
+        "bag_percent": int(d.get("percent", 95)),
+        "return_type": d.get("convert", "Walk"),
+        "sprinkler_loc": d.get("sprinkler", "Center"),
+        "sprinkler_dist": int(d.get("distance", 1)),
+        "rotate_dir": d.get("camera", "None"),
+        "rotate_times": int(d.get("turns", 1)),
+    }
+
+
+def _defaults():
+    from .natro import COLLECTS, BOOSTERS
+    return {
+        "field_slots": [
+            field_slot_from_defaults("Sunflower", True),
+            field_slot_from_defaults("Dandelion", False),
+            field_slot_from_defaults("Pine Tree", False),
+        ],
+        "collects": {cid: {"enabled": cid == "clock", "last": 0} for cid, _, _ in COLLECTS},
+        "boosters": {bid: {"enabled": False, "last": 0} for bid, _, _, _ in BOOSTERS},
+        "custom_collects": [],
+        "collect_last": {},
+        "hotbar": [{"slot": n, "enabled": False, "interval_s": 60} for n in range(2, 8)],
+        # --- comme les réglages de Natro ---
+        "hive_slot": 6,
+        "hive_bees": 50,
+        "move_method": "Cannon",
+        "sprinkler_type": "Supreme",
+        "move_speed": 28.0,
+        "key_delay": 20,
+        "convert_balloon": "Gather",
+        "convert_mins": 30,
+        "tool_mode": "Click",          # outil de collecte : Click (clic en continu) / Hold / Off
+        "click_interval_ms": 60,
+        "use_custom_paths": True,
+        "auto_claim_hive": True,
+        # --- quêtes (Black Bear, Polar Bear, Bucko Bee, Riley Bee) ---
+        "quests": {g: {"enabled": False, "progress": "", "last": 0}
+                   for g in ("polar", "black", "bucko", "riley")},
+        "quest_gather_mins": 5,
+        "quest_return": "Walk",
+        "mob_last": {},
+        "quests_done": 0,
+        # --- mode arrière-plan (gamescope) ---
+        "bg_resolution": "1280x720",
+        "bg_visible": True,
+        "bg_join": True,
+        # --- spécifique Linux / Sober ---
+        "respawn_delay": 6.0,
+        "spawn_mode": "auto",          # auto (détection) / hive / spawn
+        "blind_reset_rotation": 0,     # rotations « , » à faire après un reset sans détection
+        "convert_max_s": 300,
+        "convert_blind_s": 60,
+        "convert_extra_s": 3,
+        "start_delay_s": 3,
+        "capture_backend": "auto",
+        "vision_enabled": True,
+        "game_region": None,
+        "bag_method": "natro",         # natro (couleur) / calibrated / off
+        "bag_check_interval_s": 1.0,
+        "bag": {"p1": None, "p2": None, "empty_ref": None, "threshold": 60, "points": 40},
+        "webhook_url": "",
+        "keys": {
+            "forward": "KEY_W", "left": "KEY_A", "back": "KEY_S", "right": "KEY_D",
+            "rot_left": "KEY_COMMA", "rot_right": "KEY_DOT", "rot_up": "KEY_PAGEUP",
+            "rot_down": "KEY_PAGEDOWN", "zoom_in": "KEY_I", "zoom_out": "KEY_O",
+            "jump": "KEY_SPACE", "interact": "KEY_E", "shift": "KEY_LEFTSHIFT",
+            "menu": "KEY_ESC", "reset": "KEY_R", "confirm": "KEY_ENTER", "leave": "KEY_L",
+            "sprinkler": "KEY_1",
+            "slot2": "KEY_2", "slot3": "KEY_3", "slot4": "KEY_4",
+            "slot5": "KEY_5", "slot6": "KEY_6", "slot7": "KEY_7",
+        },
+        "hotkeys": {
+            "start": "KEY_F1", "pause": "KEY_F2", "stop": "KEY_F3",
+            "action": "KEY_F8", "record_stop": "KEY_F9",
+        },
+    }
+
+
+KEY_LABELS = {
+    "forward": "Forward", "left": "Left", "back": "Back", "right": "Right",
+    "rot_left": "Camera left", "rot_right": "Camera right",
+    "rot_up": "Camera up", "rot_down": "Camera down",
+    "zoom_in": "Zoom +", "zoom_out": "Zoom −",
+    "jump": "Jump", "interact": "Interact (E)", "shift": "Shift lock",
+    "menu": "Menu (Esc)", "reset": "Reset (R)", "confirm": "Confirm (Enter)",
+    "sprinkler": "Sprinkler (slot 1)",
+    "slot2": "Slot 2", "slot3": "Slot 3", "slot4": "Slot 4",
+    "slot5": "Slot 5", "slot6": "Slot 6", "slot7": "Slot 7",
+}
+
+
+def _merge(base, loaded):
+    """Fusionne la config chargée dans les valeurs par défaut (ajoute les nouvelles clés)."""
+    if isinstance(base, dict) and isinstance(loaded, dict):
+        out = copy.deepcopy(base)
+        for k, v in loaded.items():
+            out[k] = _merge(base[k], v) if k in base else v
+        return out
+    return loaded
+
+
+def load():
+    os.makedirs(SETTINGS_DIR, exist_ok=True)
+    os.makedirs(PATHS_DIR, exist_ok=True)
+    defaults = _defaults()
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, encoding="utf-8") as f:
+                loaded = json.load(f)
+            if loaded.get("version") != 2:      # ancienne version : on repart des réglages Natro
+                loaded = {k: loaded[k] for k in ("webhook_url", "move_speed", "capture_backend", "bag")
+                          if k in loaded}
+            cfg = _merge(defaults, loaded)
+            for i, slot in enumerate(cfg["field_slots"]):
+                cfg["field_slots"][i] = _merge(field_slot_from_defaults(slot.get("field", "Sunflower"),
+                                                                        slot.get("enabled", False)), slot)
+            # anciennes valeurs françaises -> valeurs anglaises
+            cfg["bag_method"] = {"calibre": "calibrated", "aucun": "off"}.get(cfg.get("bag_method"),
+                                                                              cfg.get("bag_method"))
+            if cfg.get("capture_backend") == "aucune":
+                cfg["capture_backend"] = "none"
+            cfg.pop("disable_tool_use", None)    # ancien réglage : remplacé par tool_mode (Click par défaut)
+            cfg["version"] = 2
+            return cfg
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    defaults["version"] = 2
+    return defaults
+
+
+def save(cfg):
+    os.makedirs(SETTINGS_DIR, exist_ok=True)
+    tmp = CONFIG_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, CONFIG_FILE)
+
+
+# ---- Trajets enregistrés ----
+
+def path_file(name):
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    return os.path.join(PATHS_DIR, slug + ".json")
+
+
+def load_path(name):
+    try:
+        with open(path_file(name), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save_path(name, events):
+    os.makedirs(PATHS_DIR, exist_ok=True)
+    data = {"name": name, "events": events}
+    with open(path_file(name), "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+
+
+def delete_path(name):
+    try:
+        os.remove(path_file(name))
+    except OSError:
+        pass
+
+
+def has_path(name):
+    return os.path.exists(path_file(name))

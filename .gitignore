@@ -1,0 +1,9 @@
+# Personal settings, tokens, logs and debug screenshots (never publish these)
+settings/
+
+# Paths recorded by the user
+paths/
+
+# Python cache
+__pycache__/
+*.pyc
