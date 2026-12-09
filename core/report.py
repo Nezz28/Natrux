@@ -203,8 +203,13 @@ class Stats:
         self.cycles = 0
         self.quests = 0
         self.collects = 0
+        self.converts = 0
+        self.disconnects = 0
         self.field_time = {}            # champ -> secondes
         self.honey = []                 # [(temps, miel)]
+        self.bag = []                   # [(temps, %)]
+        self.buffs = []                 # [(temps, haste, coconut, haste+, ours, oil, smoothie)]
+        self.activity = [(self.start, "other")]     # [(temps, "gather" | "convert" | "other")]
         self.last_report = self.start
 
     def add_honey(self, value):
@@ -213,6 +218,35 @@ class Stats:
         if self.honey and value < self.honey[-1][1] * 0.5:     # lecture aberrante
             return
         self.honey.append((time.time(), value))
+
+    def add_bag(self, pct):
+        if pct is not None:
+            self.bag.append((time.time(), int(pct)))
+
+    def add_buffs(self, b):
+        if b is not None:
+            self.buffs.append((time.time(),) + tuple(int(v) for v in b[:6]))
+
+    def set_activity(self, kind):
+        if kind != self.activity[-1][1]:
+            self.activity.append((time.time(), kind))
+
+    def activity_time(self, a, b):
+        """Secondes passées à récolter / convertir / autre entre a et b."""
+        out = {"gather": 0.0, "convert": 0.0, "other": 0.0}
+        acts = self.activity + [(b, None)]
+        for (t0, kind), (t1, _) in zip(acts, acts[1:]):
+            lo, hi = max(t0, a), min(t1, b)
+            if hi > lo:
+                out[kind] += hi - lo
+        return out
+
+    def honey_at(self, t):
+        """Dernière lecture du compteur avant t (ou la première après)."""
+        before = [v for tt, v in self.honey if tt <= t]
+        if before:
+            return before[-1]
+        return self.honey[0][1] if self.honey else None
 
     @property
     def gained(self):

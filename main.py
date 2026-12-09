@@ -71,6 +71,7 @@ from core.vision import Vision
 
 APP_TITLE = "Natrux"
 APP_VERSION = "1.2"
+Engine.version = APP_VERSION
 APP_AUTHOR = "Nezz27"
 ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.png")
 
@@ -1703,6 +1704,31 @@ class App:
         uid.bind("<FocusOut>", set_uid)
         uid.pack(fill="x", pady=(6, 0))
 
+        msgs = Card(page, "Messages", "What Natrux posts in your channel, like Natro Macro.")
+        msgs.pack(fill="x", padx=12, pady=6)
+        for key, text in [
+            ("webhook_events", "Status: gathering started / ended, traveling, converting, current honey"),
+            ("webhook_screens", "Add a screenshot of the game when converting"),
+            ("webhook_hourly", "Hourly report (an image with honey/sec, backpack, buffs, last hour, "
+                               "session), every hour on the hour"),
+        ]:
+            self.switch(msgs.body, self.cfg, key, text).pack(anchor="w", pady=4)
+        small_button(msgs.body, "Send a report now", self.send_report_now, primary=True,
+                     width=170).pack(anchor="w", pady=(10, 0))
+
+    def send_report_now(self):
+        e = self.engine
+        stats = getattr(self, "_session_stats", None)
+        if not self.cfg.get("webhook_url"):
+            messagebox.showinfo(APP_TITLE, "Paste your Discord webhook first.")
+            return
+        if stats is None or not (e and e.is_alive()):
+            messagebox.showinfo(APP_TITLE, "Start the macro first: the report shows what happened "
+                                "during this session.")
+            return
+        e.send_hourly_report(manual=True)
+        self.log("Report sent to Discord.")
+
 
     def _settings_keys(self, page):
         keys = Card(page, "Game keys", (
@@ -2533,12 +2559,20 @@ class App:
                              self.status, on_finish=self._engine_finished,
                              save_cfg=lambda: self.q.put(("call", self.save_now)),
                              wait_for_game=wait_for_game)
+        # après une reconnexion automatique, la session (stats, rapport horaire) continue
+        if getattr(self, "_session_stats", None) is not None and getattr(self, "_rejoining", False):
+            self.engine.stats = self._session_stats
+            self.engine._report_hour = getattr(self, "_session_report_hour", None)
+        self._rejoining = False
+        self._session_stats = self.engine.stats
         self.engine.start()
 
     def _engine_finished(self, e):
         self.status("Stopped")
         if (getattr(e, "finish_reason", "") == "disconnected" and self.cfg.get("auto_rejoin", True)
                 and not getattr(self, "_user_stopped", False)):
+            self._rejoining = True
+            self._session_report_hour = getattr(e, "_report_hour", None)
             self.q.put(("call", self.rejoin))
         else:
             self._rejoins = 0

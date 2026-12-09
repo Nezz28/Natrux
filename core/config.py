@@ -114,6 +114,9 @@ def _defaults():
         "auto_rejoin": True,            # rejoindre le serveur privé après une déconnexion / un crash
         "hotkeys_focus_only": True,     # F1 / F2 / F3 seulement quand Natrux a le focus
         "update_check": True,
+    "webhook_events": True,             # Discord : récolte, trajets, conversions…
+    "webhook_screens": True,            # … avec une capture du jeu
+    "webhook_hourly": True,             # rapport en image toutes les heures
         "animations": True,             # petites animations et notifications           # chercher les mises à jour sur GitHub
         "discord_user_id": "",          # pour être mentionné (ping) : reset imprévu, déconnexion, AFK
         "keys": {

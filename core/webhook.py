@@ -90,3 +90,24 @@ def send_embed(url, title, description="", fields=None, color=HONEY, images=None
     if wait:
         t.join(25)
     return result["ok"] if wait else True
+
+
+def status(url, text, color=GRAY, image=None):
+    """Petit message d'état à la Natro : « [23:30:17] Converting: Balloon », avec une image
+    éventuelle (capture du jeu, ou le compteur de miel / pollen)."""
+    if not _valid(url):
+        return
+    import time
+    embed = {"description": f"[{time.strftime('%H:%M:%S')}] {text}"[:4000], "color": color}
+    files = None
+    if image:
+        embed["image"] = {"url": "attachment://screen.png"}
+        files = [("screen.png", image)]
+    payload = {"username": "Natrux", "embeds": [embed]}
+
+    def run():
+        try:
+            _post(url, payload, files)
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=run, daemon=True).start()

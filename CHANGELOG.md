@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Discord like Natro Macro**: status messages as they happen (Traveling, Gathering started /
+  ended with the time and reason, Converting: Bag / Balloon with a screenshot of the game, Current
+  Honey/Pollen), and an **hourly report** image every hour on the hour: honey/sec, backpack, buff
+  uptime (haste, coconut haste, haste+, bear morph, oil, super smoothie), last hour (honey earned,
+  hourly average, gather / convert / other), session and counters. Settings → Discord to turn each
+  one on or off, and *Send a report now*. After an automatic rejoin, the session keeps going.
 - **Honey / hour works without tesseract**: Natrux now reads the game's honey counter itself (it
   learned the digits from real Sober screenshots), once a minute while the macro runs. The first
   figure shows after about 2 minutes.

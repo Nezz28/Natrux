@@ -278,6 +278,50 @@ class Engine(threading.Thread):
     def set_phase(self, text):
         self.phase = text
         self.status(text)
+        low = text.lower()
+        self.stats.set_activity("gather" if low.startswith("gathering")
+                                else "convert" if low.startswith("converting") else "other")
+
+    # =============================================================== Discord
+    def wh_status(self, text, color=webhook.GRAY, screen=False, honey_bar=False):
+        """Message d'état sur Discord (si activé), avec une capture du jeu ou du compteur de miel."""
+        url = self.cfg.get("webhook_url")
+        if not url or not self.cfg.get("webhook_events", True):
+            return
+        image = None
+        if (screen and self.cfg.get("webhook_screens", True)) or honey_bar:
+            try:
+                f = self.frame()
+                if f is not None:
+                    from PIL import Image
+                    img = Image.fromarray(f[..., :3].clip(0, 255).astype("uint8"))
+                    if honey_bar:                      # « Honey … / Pollen … » en haut de l'écran
+                        W, oy = img.width, self.vision.oy(f)
+                        img = img.crop((W // 2 - 302, max(oy - 4, 0), W // 2 + 300, oy + 37))
+                        img = img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
+                    else:
+                        img = img.resize((min(img.width, 960), round(img.height * min(img.width, 960) / img.width)))
+                    image = report.png(img)
+            except Exception:  # noqa: BLE001
+                image = None
+        webhook.status(url, text, color, image)
+
+    def send_hourly_report(self, manual=False):
+        url = self.cfg.get("webhook_url")
+        if not url:
+            return
+        from . import hourly
+        now = time.time()
+        a = max(self.stats.start, now - 3600)
+        try:
+            png = hourly.render(self.stats, a, now, "v" + str(getattr(self, "version", "")),
+                                "built-in digits" + (" + tesseract" if report.ocr_available() else ""))
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"[!] Couldn't draw the hourly report: {exc}")
+            return
+        title = "Report" if manual else "Hourly Report"
+        webhook.send_embed(url, f"[{time.strftime('%H:%M:%S')}] {title}", hourly.fields_line(self.stats),
+                           color=0xC026D3, images=[("report.png", png)])
 
     def warn_once(self, key, msg):
         if key not in self.warned:
@@ -915,6 +959,20 @@ class Engine(threading.Thread):
                         self._bag_logged = pct
                         self.dlog(f"Bag {pct} %")
                     self.bag = (pct, time.time())
+                # sac et buffs toutes les 10 s, pour le rapport horaire
+                if time.time() - getattr(self, "_stat_t", 0) >= 10:
+                    self._stat_t = time.time()
+                    self.stats.add_bag(pct)
+                    if f is None:
+                        f = self.vision.frame()
+                    if f is not None:
+                        try:
+                            top = self.vision.oy(f) + movespeed.AREA_TOP
+                            area = f[top:top + movespeed.AREA_H]
+                            if area.shape[0] == movespeed.AREA_H:
+                                self.stats.add_buffs(movespeed.buffs(area))
+                        except Exception:  # noqa: BLE001
+                            pass
                 # compteur de miel : une lecture par minute (courbe du miel par heure)
                 if f is not None and time.time() - getattr(self, "_honey_t", 0) >= 60:
                     self._honey_t = time.time()
@@ -923,6 +981,14 @@ class Engine(threading.Thread):
                         self.stats.add_honey(report.read_honey(Image.fromarray(f.clip(0, 255).astype("uint8"))))
                     except Exception:  # noqa: BLE001
                         pass
+            # rapport horaire, à l'heure pile (comme Natro), si la session a au moins 10 min
+            hour = time.localtime().tm_hour
+            if getattr(self, "_report_hour", None) is None:
+                self._report_hour = hour
+            elif hour != self._report_hour:
+                self._report_hour = hour
+                if self.cfg.get("webhook_hourly", True) and time.time() - self.stats.start > 600:
+                    threading.Thread(target=self.send_hourly_report, daemon=True).start()
             self._stop_ev.wait(interval)
 
     def bag_percent(self):
@@ -953,10 +1019,15 @@ class Engine(threading.Thread):
         field = slot["field"]
         self.reset_character(convert=True)
         self.set_phase(f"Going to {field}")
+        self.wh_status(f"Traveling: {field}")
         if not self.goto_field(field):
             return
         self.just_converted = False
         self.set_phase(f"Gathering: {field}")
+        self.wh_status(f"Gathering: {field}\nLimit {slot.get('gather_minutes', '?')} min · {slot['pattern']} "
+                       f"{slot['size']} ×{slot['width']} · Return: {slot.get('return_type', 'Walk')}",
+                       webhook.GREEN)
+        self._gather_t0 = self.clock
         self.log(f"Gathering at {field} — {slot['pattern']} {slot['size']} x{slot['width']}, "
                  f"sprinkler {slot['sprinkler_loc']} {slot['sprinkler_dist']}.")
         self.record_start("gather_start", 25)      # pose de l'arroseur, caméra, début du motif
@@ -1068,6 +1139,10 @@ class Engine(threading.Thread):
             break
         self.kb.release_all()
         self.log(f"Gathering finished ({reason}).")
+        spent = self.clock - getattr(self, "_gather_t0", self.clock)
+        self.stats.field_time[field] = self.stats.field_time.get(field, 0) + spent
+        self.wh_status(f"Gathering: Ended\nTime {int(spent) // 60:02d}:{int(spent) % 60:02d} · {reason} · "
+                       f"Return: {slot.get('return_type', 'Walk')}", webhook.GREEN)
         self.record_start("walkback", 120)         # fin du motif + retour à la ruche
         self.set_shift_lock(False)
         if rot_dir != "None":
@@ -1080,6 +1155,7 @@ class Engine(threading.Thread):
                 self.set_phase("Back to the sprinkler")
                 self.drift_compensation()
             self.set_phase("Returning to hive")
+            self.wh_status("Traveling: Hive")
             if self.run_script("wf", natro.path_id(field)):
                 found = self.find_hive_slot()
                 path = self.record_stop()          # le dernier retour est toujours gardé
@@ -1222,6 +1298,8 @@ class Engine(threading.Thread):
         else:
             self.tap("interact", 0.1)
         self.set_phase("Converting bag")
+        self.stats.converts += 1
+        self.wh_status("Converting: Bag", webhook.HONEY, screen=True)
         start = self.clock
         balloon_done = False
         bag_known = self.bag_enabled()
@@ -1259,6 +1337,7 @@ class Engine(threading.Thread):
             self.convert_gather_flag = False
             if not balloon_done:
                 self.set_phase("Converting balloon")
+                self.wh_status("Converting: Balloon", webhook.HONEY, screen=True)
                 b0 = self.clock
                 while self.clock - b0 < 600:
                     self.wait(1)
@@ -1271,8 +1350,11 @@ class Engine(threading.Thread):
                         break
             self.last_balloon = time.time()
             self.log("Balloon converted.")
+            self.wh_status("Current Honey/Pollen", webhook.HONEY, honey_bar=True)
         elif want:
             self.warn_once("balloon", "Skipping the balloon (needs screen detection).")
+        if not (want and use_vision):
+            self.wh_status("Current Honey/Pollen", webhook.HONEY, honey_bar=True)
         self.wait(float(self.cfg.get("convert_extra_s", 0)))
         self.just_converted = True
 
@@ -1305,6 +1387,7 @@ class Engine(threading.Thread):
                     self.wait(0.5)
                 if self.press_e_if_prompt():
                     self.log(f"Collected: {name}.")
+                    self.stats.collects += 1
                     collected = True
                     break
                 # pas de bouton E : pas encore prêt ? on lit le temps restant affiché par le jeu
@@ -1428,7 +1511,7 @@ class Engine(threading.Thread):
         self.sample_honey()
         if self.bag_enabled():
             threading.Thread(target=self._bag_monitor, daemon=True).start()
-        webhook.send(self.cfg.get("webhook_url"), "🐝 Natrux started.")
+        self.wh_status("Macro: Started", webhook.GREEN)
         while True:
             for slot in slots:
                 if self.bosses.mondo_due():
@@ -1441,7 +1524,6 @@ class Engine(threading.Thread):
                 self.stats.cycles = self.cycles
                 self.log(f"Cycle {self.cycles} done.")
                 self.sample_honey()
-                webhook.send(self.cfg.get("webhook_url"), f"🍯 Cycle {self.cycles} done ({slot['field']}).")
 
     def run(self):
         self.finish_reason = ""
@@ -1481,6 +1563,9 @@ class Engine(threading.Thread):
             self.kb.release_all()
             self._stop_ev.set()
             if self.job is Engine.main_loop:
-                webhook.send(self.cfg.get("webhook_url"), "⏹ Natrux stopped.")
+                if self.finish_reason == "disconnected":
+                    self.stats.disconnects += 1
+                else:
+                    self.wh_status("Macro: Stopped", webhook.RED)
             if self.on_finish:
                 self.on_finish(self)

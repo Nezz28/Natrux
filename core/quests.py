@@ -493,6 +493,7 @@ class QuestManager:
                     q["last"] = time.time()
                 if prog is not None:
                     self.cfg["quests_done"] = int(self.cfg.get("quests_done", 0)) + 1
+                    self.e.stats.quests += 1
                 prog = self.read(giver)
                 if prog == UNREADABLE:
                     prog = None
