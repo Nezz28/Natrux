@@ -298,14 +298,21 @@ class Vision:
         return self.offset_y or 0
 
     def in_game(self, f):
-        """Bee Swarm chargé : la barre Honey / Pollen est visible en haut de l'écran
-        (son fond sombre, comme Natro, + son texte et sa bordure blancs : un écran de
-        chargement noir ne suffit pas)."""
+        """Bee Swarm chargé : la barre Honey / Pollen est visible en haut de l'écran. On regarde le
+        mot « Pollen » (comme Natro) et le fond clair des deux étiquettes « Honey » et « Pollen »,
+        qui ne changent pas avec le remplissage du sac (barre vide, à moitié pleine ou rouge
+        quand le sac est plein). Un écran de chargement noir n'a ni l'un ni l'autre."""
         W = f.shape[1]
-        if find(self.sub(f, W // 2, 0, 60, 100), template("toppollen"), 20) is None:
+        pos = find(self.sub(f, W // 2, 0, 60, 100), template("toppollen"), 20)
+        if pos is None:
             return False
-        band = self.sub(f, W // 2 - 320, 10, 640, 60)
-        return int((band[:, :, :3].min(axis=2) > 225).sum()) > 300
+        y0 = max(pos[1] - 12, 0)
+
+        def light(x, w):
+            a = self.sub(f, x, y0, w, 32)[:, :, :3]
+            return int(((a.min(axis=2) > 195) & (a.max(axis=2) > 225)).sum())
+        # mesures sur de vraies captures : ~1590 et 670 à 1500 pixels ; écran noir : 0
+        return light(W // 2 - 300, 60) > 900 and light(W // 2 + 2, 56) > 350
 
     # ----- détecteurs (mêmes zones et tolérances que Natro) -----
     def hive_visible(self, f):

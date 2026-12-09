@@ -30,7 +30,7 @@ from PIL import Image, ImageDraw, ImageOps, ImageTk
 from core import config as C
 from core import natro
 from core import background, pwcapture
-from core import bosses
+from core import bosses, webhook
 from core import quests as Q
 from core.icons import GAME_DIR, field_icon, game_icon, has_game_pictures
 from core.inputs import InputListener, VirtualKeyboard, pretty
@@ -1508,6 +1508,21 @@ class App:
         entry.bind("<KeyRelease>", wh)
         entry.bind("<FocusOut>", wh)
         entry.pack(fill="x", pady=(6, 0))
+        label(disc.body, "Your Discord user ID (to be pinged)", 13, TEXT, True).pack(anchor="w", pady=(12, 0))
+        label(disc.body, "Pings you on an unplanned reset, a disconnect or an AFK kick. Discord → "
+              "Settings → Advanced → Developer Mode, then right-click your name → Copy User ID.",
+              11, wraplength=420, justify="left").pack(anchor="w")
+        uid = ctk.CTkEntry(disc.body, height=34, corner_radius=R_CTRL, fg_color=CARD_2,
+                           border_color=BORDER, text_color=TEXT, placeholder_text="123456789012345678")
+        if self.cfg.get("discord_user_id"):
+            uid.insert(0, self.cfg["discord_user_id"])
+
+        def set_uid(_=None):
+            self.cfg["discord_user_id"] = uid.get().strip()
+            self.schedule_save()
+        uid.bind("<KeyRelease>", set_uid)
+        uid.bind("<FocusOut>", set_uid)
+        uid.pack(fill="x", pady=(6, 0))
 
         io = Card(page, "Import / export settings", (
             "Save all your macro settings to a file (backup, or to share your setup), or load them back. "
@@ -1540,6 +1555,12 @@ class App:
                           border_color=BORDER, command=lambda a=action: self.detect_key(a)).pack(side="right")
         small_button(keys.body, "Test movement (F8)", self.arm_move_test, primary=True,
                      width=230).grid(row=99, column=0, columnspan=2, sticky="w", padx=4, pady=(12, 0))
+        self.switch(keys.body, self.cfg, "auto_rejoin",
+                    "Rejoin the private server when Roblox disconnects or crashes").grid(
+            row=101, column=0, columnspan=4, sticky="w", padx=4, pady=(8, 0))
+        self.switch(keys.body, self.cfg, "hotkeys_focus_only",
+                    "Start / pause / stop keys (F1, F2, F3) only when the Natrux window is focused").grid(
+            row=100, column=0, columnspan=4, sticky="w", padx=4, pady=(12, 0))
 
     def reshare_screen(self):
         """Redemande le partage d'écran PipeWire (pour choisir un autre écran)."""
@@ -2189,6 +2210,11 @@ class App:
             return True                          # dans le doute, on ne relance pas le jeu
 
     def start(self, wait_for_game=False):
+        e = self.engine
+        if (not wait_for_game and e is not None and e.is_alive()
+                and str(getattr(e, "phase", "")).startswith("Waiting for Roblox")):
+            e.skip_wait = True                   # déjà dans le jeu : F1 / Start = on y va
+            return
         if self._busy():
             return
         mode = self.cfg.get("autolaunch", "Background")
@@ -2199,13 +2225,52 @@ class App:
             return
         self.save_now()
         self.pending = None
+        self._user_stopped = False
         self.started_at = time.time()
         self.log("Starting the macro.")
         self.engine = Engine(self.cfg, self.input_dev(), self.make_screen(), self.log,
-                             self.status, on_finish=lambda e: self.status("Stopped"),
+                             self.status, on_finish=self._engine_finished,
                              save_cfg=lambda: self.q.put(("call", self.save_now)),
                              wait_for_game=wait_for_game)
         self.engine.start()
+
+    def _engine_finished(self, e):
+        self.status("Stopped")
+        if (getattr(e, "finish_reason", "") == "disconnected" and self.cfg.get("auto_rejoin", True)
+                and not getattr(self, "_user_stopped", False)):
+            self.q.put(("call", self.rejoin))
+        else:
+            self._rejoins = 0
+
+    def rejoin(self):
+        """Roblox s'est déconnecté (ou a planté) : on ferme le jeu et on rejoint le serveur privé,
+        puis la macro repart dès que Bee Swarm est chargé. Au plus 5 essais d'affilée."""
+        if time.time() - getattr(self, "_last_rejoin", 0) > 30 * 60:
+            self._rejoins = 0                    # la dernière reconnexion avait marché
+        self._last_rejoin = time.time()
+        self._rejoins = getattr(self, "_rejoins", 0) + 1
+        if self._rejoins > 5:
+            self.log("[!] Rejoined 5 times in a row without success: stopping here.")
+            webhook.ping(self.cfg.get("webhook_url"), self.cfg.get("discord_user_id"),
+                         "❌ Couldn't get back into Bee Swarm after 5 tries: the macro is stopped.")
+            self._rejoins = 0
+            return
+        self.log(f"Rejoining the game (attempt {self._rejoins})…")
+        mode = self.cfg.get("autolaunch", "Background")
+        s = background.session()
+
+        def worker():
+            try:
+                if s.running:
+                    s.stop()
+                else:
+                    subprocess.run(["flatpak", "kill", background.SOBER], capture_output=True, timeout=20)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(5)
+            self.q.put(("call", lambda: self.launch_game_then_start(
+                "Window" if mode == "Off" else mode)))
+        threading.Thread(target=worker, daemon=True).start()
 
     def launch_game_then_start(self, mode):
         """F1 alors que Roblox n'est pas ouvert : on lance le jeu, puis la macro attend qu'il soit chargé."""
@@ -2241,12 +2306,29 @@ class App:
             self.log("Recording cancelled.")
         self.pending = None
         if self.engine and self.engine.is_alive():
+            self._user_stopped = True            # arrêt voulu : pas de reconnexion automatique
             self.engine.stop()
             self.log("Stop requested.")
         self.status("Stopped")
 
+    def natrux_focused(self):
+        """La fenêtre de Natrux (ou une de ses fenêtres, comme la vue du jeu) a-t-elle le focus ?"""
+        try:
+            return self.root.focus_displayof() is not None
+        except (KeyError, tk.TclError):         # menus déroulants de customtkinter : pas de nom Tk
+            return True
+
     def on_hotkey(self, name):
         hk = self.cfg["hotkeys"]
+        # F1 / F2 / F3 seulement (F8 et F9 servent justement pendant qu'on est dans Roblox)
+        if (name in (hk["start"], hk["pause"], hk["stop"]) and self.cfg.get("hotkeys_focus_only", True)
+                and not self.natrux_focused()):
+            now = time.time()
+            if now - getattr(self, "_hk_note", 0) > 10:
+                self._hk_note = now
+                self.log(f"{pretty(name)} ignored: click on the Natrux window first "
+                         "(Settings → General → hotkeys only when Natrux is focused).")
+            return
         if name == hk["start"]:
             self.start()
         elif name == hk["pause"]:

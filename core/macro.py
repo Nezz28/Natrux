@@ -22,6 +22,10 @@ class GatherInterrupt(Exception):
     pass
 
 
+class Disconnected(Exception):
+    """Roblox affiche sa fenêtre d'erreur (déconnecté, expulsé, inactif…)."""
+
+
 class CannonFailed(Exception):
     """Le bouton du canon reste introuvable : on passe à pied au lieu d'arrêter la macro."""
 
@@ -98,6 +102,8 @@ class Engine(threading.Thread):
     def check(self):
         if self._stop_ev.is_set():
             raise StopMacro()
+        if getattr(self, "disconnect_seen", False):
+            raise Disconnected()
         if not self._run_ev.is_set():
             held = set(self.kb.held)
             self.kb.release_all()
@@ -190,17 +196,63 @@ class Engine(threading.Thread):
                 self.kb.wheel(1 if notches > 0 else -1)
                 self.wait(0.05)
 
+    def alert(self, message):
+        """Message Discord qui te mentionne (Settings → General → Discord)."""
+        webhook.ping(self.cfg.get("webhook_url"), self.cfg.get("discord_user_id"), message)
+
+    def start_disconnect_watch(self):
+        """Toutes les 20 s, à part (sans gêner les déplacements) : la fenêtre d'erreur de Roblox
+        est-elle affichée ? Deux fois de suite → on arrête la macro pour rejoindre le serveur."""
+        if not (self.vision.available() and report.ocr_available()):
+            self.warn_once("dcwatch", "Disconnect detection needs tesseract (install.sh).")
+            return
+        self.disconnect_seen = False
+
+        def watch():
+            hits = 0
+            while not self._stop_ev.wait(20):
+                try:
+                    img = self.screen.grab()
+                    if img is None:
+                        continue
+                    reg = self.vision.region()
+                    if reg:
+                        img = img.crop(tuple(reg))
+                    W, H = img.size
+                    txt = report.ocr_text(img.crop((W // 4, H // 5, 3 * W // 4, 4 * H // 5)), 6).lower()
+                except Exception:  # noqa: BLE001
+                    continue
+                button = any(w in txt for w in ("reconnect", "leave"))
+                reason = any(w in txt for w in ("disconnect", "error code", "kicked", "idle",
+                                                "lost connection", "shut down", "connection"))
+                hits = hits + 1 if (button and reason) else 0
+                if hits >= 2:
+                    self.disconnect_kind = "afk" if ("idle" in txt or "afk" in txt) else "disconnect"
+                    self.disconnect_seen = True
+                    return
+        threading.Thread(target=watch, daemon=True).start()
+
     def wait_game_loaded(self, timeout=240):
         """Attend que Bee Swarm soit chargé (barre Honey/Pollen visible en haut de l'écran)."""
         self.set_phase("Waiting for Roblox to load Bee Swarm…")
-        start = time.time()
+        self.log("Waiting for Bee Swarm to load… (already in the game? press F1 or Start to go now)")
+        self.skip_wait = False
+        start, shot = time.time(), 0
         while time.time() - start < timeout:
-            self.wait(3)
+            for _ in range(6):
+                self.wait(0.5)
+                if self.skip_wait:
+                    self.log("Starting now (F1).")
+                    return True
             f = self.frame()
             if f is not None and self.vision.in_game(f):
                 self.log("Bee Swarm is loaded.")
                 self.wait(5)                     # le temps que le personnage apparaisse
                 return True
+            if time.time() - start > 30 * (shot + 1):   # pour comprendre ce que voit la macro
+                shot += 1
+                self.log("Still not seeing the Honey/Pollen bar at the top of the game screen.")
+                self.debug_shot("loading")
             if not self.vision.available():
                 self.log("No screen detection: waiting 60 s for the game to load.")
                 self.wait(60)
@@ -589,6 +641,7 @@ class Engine(threading.Thread):
                         return
                     self.nm_walk(1.5, "left")
             self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
+            self.alert(f"↩️ Cannon not found (attempt {attempt + 1}): the macro reset your character.")
             self.debug_shot("cannon")
             self.reset_character(convert=False)
             ctx.nm_gotoramp()
@@ -1134,6 +1187,7 @@ class Engine(threading.Thread):
                     return True
                 self.nm_walk(1.5, "right")
         self.log("Hive not found while walking: resetting.")
+        self.alert("↩️ Walk back missed the hive: the macro reset your character.")
         img = getattr(self, "_arrival", None)
         if img is not None:
             try:
@@ -1382,6 +1436,9 @@ class Engine(threading.Thread):
                 webhook.send(self.cfg.get("webhook_url"), f"🍯 Cycle {self.cycles} done ({slot['field']}).")
 
     def run(self):
+        self.finish_reason = ""
+        if self.job is Engine.main_loop:
+            self.start_disconnect_watch()
         try:
             if self.wait_for_game and not self.wait_game_loaded():
                 return
@@ -1393,9 +1450,20 @@ class Engine(threading.Thread):
             self.job(self)
         except StopMacro:
             pass
+        except Disconnected:
+            self.finish_reason = "disconnected"
+            self.log("Roblox shows a disconnection message: rejoining.")
+            self.debug_shot("disconnected")
+            if getattr(self, "disconnect_kind", "") == "afk":
+                self.alert("💤 Kicked from Roblox for being AFK (idle). Rejoining your private server…")
+            else:
+                self.alert("🔌 Disconnected from Roblox. Rejoining your private server…")
         except Exception as exc:  # noqa: BLE001
             if type(exc).__name__ in ("ConnectionClosedError", "BrokenPipeError", "ConnectionResetError"):
-                self.log("The game screen was closed (gamescope stopped): macro stopped.")
+                self.log("The game screen was closed (Roblox crashed or gamescope stopped).")
+                self.finish_reason = "disconnected"
+                if not self._stop_ev.is_set():
+                    self.alert("💥 Roblox closed (crash?). Rejoining your private server…")
                 return
             import traceback
             self.log(f"Error: {exc}")

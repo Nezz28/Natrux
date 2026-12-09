@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Discord pings**: with your Discord user ID (Settings → General → Discord), the webhook mentions
+  you when the macro has to reset your character unexpectedly (walk back missed the hive, cannon
+  not found), when Roblox disconnects you, kicks you for being AFK or crashes, and when it can't
+  get back into the game.
+- **Rejoin after a disconnect or a crash** (Settings → General, on by default): every 20 s the
+  macro looks for Roblox's error window (disconnected, kicked, idle…). When it's there, or when the
+  game closes by itself, Natrux closes Roblox, joins your private server again and starts again
+  once Bee Swarm has loaded (up to 5 tries in a row).
+- Bee Swarm is recognised as loaded whatever the bag (empty, half full or full with a red pollen
+  bar): the macro no longer waits forever on “Waiting for Roblox to load Bee Swarm…”.
+- While the macro waits for Bee Swarm to load, F1 (or Start) starts right away if you are
+  already in the game. Every 30 s of waiting it saves what it sees (`settings/debug_loading.png`).
+- **Hotkeys only when Natrux is focused** (Settings → General, on by default): F1, F2 and F3 do
+  nothing while you are in another window (F8 and F9, used from inside Roblox, still work); the log says so when one is ignored.
 - **Collectible timers**: when the Wealth Clock (or a dispenser) isn't ready, the macro reads the
   time left shown in the game and comes back right then, instead of waiting a whole cooldown. The
   Collect/Kill page shows *ready* or *in 41 min* next to each enabled collectible.

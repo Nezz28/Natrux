@@ -46,6 +46,22 @@ def send(url, message):
     threading.Thread(target=run, daemon=True).start()
 
 
+def ping(url, user_id, message):
+    """Message qui mentionne (ping) la personne sur Discord, si son identifiant est donné."""
+    if not _valid(url):
+        return
+    uid = "".join(ch for ch in str(user_id or "") if ch.isdigit())
+    payload = {"username": "Natrux", "content": (f"<@{uid}> " if uid else "") + message[:1800],
+               "allowed_mentions": {"users": [uid] if uid else []}}
+
+    def run():
+        try:
+            _post(url, payload)
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=run, daemon=True).start()
+
+
 def send_embed(url, title, description="", fields=None, color=HONEY, images=None, wait=False):
     """Carte Discord. fields : [(nom, valeur, en_ligne)], images : [(nom.png, octets)].
     La 1re image s'affiche dans la carte, les autres en pièces jointes."""

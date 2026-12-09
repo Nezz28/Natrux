@@ -111,6 +111,7 @@ def _defaults():
         "bag_check_interval_s": 1.0,
         "bag": {"p1": None, "p2": None, "empty_ref": None, "threshold": 60, "points": 40},
         "webhook_url": "",
+        "discord_user_id": "",          # pour être mentionné (ping) : reset imprévu, déconnexion, AFK
         "keys": {
             "forward": "KEY_W", "left": "KEY_A", "back": "KEY_S", "right": "KEY_D",
             "rot_left": "KEY_COMMA", "rot_right": "KEY_DOT", "rot_up": "KEY_PAGEUP",
