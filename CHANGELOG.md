@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Quests: no more pointless trips to the quest giver.** Natrux reads the quest log at the hive and
+  only goes to Polar Bear (or the others) when there is no quest at all (to take one) or when every
+  bar is green (to hand it in). If it can't read the name of the quest, it still reads the bars and
+  shows them in the Quests page instead of walking to the bear. If the quest log can't be read, it
+  doesn't move. Reading quest names needs tesseract: `sudo dnf install tesseract`.
 - **Smoother, no more visual glitches at launch**: the window stays hidden while it's built and
   appears in one go, already drawn (before, you saw cards and buttons pop in for 1–3 s). Scrollbars
   no longer force the whole window to redraw on every move, the page no longer jumps after each

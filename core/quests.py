@@ -114,6 +114,7 @@ BLACK_COOLDOWN = 3600                                  # Natro : 1 h entre deux 
 # Barres d'objectifs (Natro : QuestBarGapSize, QuestBarSize, QuestBarInset)
 BAR_GAP, BAR_SIZE, BAR_INSET = 10, 50, 16
 INCOMPLETE = [0xF46C55, 0x6EFF60]
+COMPLETE = [0x87D58B]                                 # barre verte « Complete! »
 NEUTRAL = [0x96C3DE, 0xE5F0F7, 0x1B2A35]               # bordure, barre de titre, texte
 COLOR_TOL = 12
 
@@ -149,6 +150,9 @@ def _near(rgb, colors):
 
 def _t(name):
     return template("quests/" + name)
+
+
+UNREADABLE = "unreadable"     # journal pas lisible : on ne sait pas s'il y a une quête
 
 
 class QuestManager:
@@ -299,7 +303,7 @@ class QuestManager:
         if not self.open_questlog():
             self.e.warn_once("qopen", "Quests: couldn't open the quest log.")
             self.e.debug_shot("quest_log")
-            return None
+            return UNREADABLE
         f, head_y = self.scroll_to_header(giver)
         if f is None:
             # le bloc « Polar Bear » n'a pas été trouvé en faisant défiler le journal
@@ -315,16 +319,36 @@ class QuestManager:
         if gap is None:
             self.e.warn_once("qgap" + giver, f"{GIVERS[giver][0]}: quest bars not found in the quest log.")
             self.e.debug_shot(f"quest_{giver}")
-            return None
+            return UNREADABLE
         start = head_y + gap[1]
         title_area = self.sub(f, 0, start - 30, 306, 30)
         quest = next((n for n in QUESTS[giver] if find(title_area, _t(n.lower()), 10)), None)
         if quest is None:
             quest = self.ocr_title(f, start, giver)
         if quest is None:
-            self.e.warn_once("qname" + giver, f"{GIVERS[giver][0]}: quest name not recognized.")
+            # Le nom n'est pas lu (sans tesseract, les titres de Natro ne collent pas sous Sober).
+            # On sait quand même qu'il y a une quête : on lit ses barres, une par une.
+            from . import report
+            hint = "" if report.ocr_available() else " Install tesseract (sudo dnf install tesseract) so Natrux can read it."
+            self.e.warn_once("qname" + giver, f"{GIVERS[giver][0]}: quest name not recognized, reading its bars only.{hint}")
             self.e.debug_shot(f"quest_{giver}")
-            return None
+            out, y = [], start
+            for n in range(1, 9):
+                if not find(self.sub(f, BAR_INSET, y, 300, BAR_GAP + 1), _t("questbargap"), 5):
+                    break
+                py = y + BAR_GAP + 5
+                if py >= H:
+                    break
+                rgb = f[py, BAR_INSET + 10, :3]
+                if _near(rgb, INCOMPLETE):
+                    state = "todo"
+                elif _near(rgb, COMPLETE):
+                    state = "done"
+                else:
+                    break                      # plus une barre : l'en-tête de la quête suivante
+                out.append((n, "Objective", str(n), state))
+                y += BAR_SIZE
+            return {"name": None, "steps": out}
         steps = QUESTS[giver][quest]
         # toute la quête doit être visible (sinon on descend un peu)
         for _ in range(5):
@@ -363,9 +387,14 @@ class QuestManager:
             text = note or "No quest found"
         else:
             labels = {"todo": "to do", "done": "done", "unknown": "?"}
-            lines = [prog["name"]]
-            for n, action, where, state in sorted(prog["steps"]):
-                lines.append(f"{action} {'any' if where == 'Any' else where}: {labels[state]}")
+            if prog["name"] is None:
+                lines = ["Quest in progress (name not read)"]
+                for n, _a, _w, state in sorted(prog["steps"]):
+                    lines.append(f"Objective {n}: {labels[state]}")
+            else:
+                lines = [prog["name"]]
+                for n, action, where, state in sorted(prog["steps"]):
+                    lines.append(f"{action} {'any' if where == 'Any' else where}: {labels[state]}")
             if note:
                 lines.append(note)
             text = "\n".join(lines)
@@ -442,24 +471,36 @@ class QuestManager:
         q = self.qcfg(giver)
         self.e.set_phase(f"Quest: checking {name}")
         prog = self.read(giver)
-        finished = prog is None or not any(s[3] == "todo" for s in prog["steps"])
+        if prog == UNREADABLE:
+            # on ne sait pas : surtout pas aller voir le PNJ pour rien
+            self.show(giver, None, "Couldn't read the quest log")
+            return ("done", None)
+        # pas de quête (en-tête absent après avoir tout fait défiler) → on va la prendre ;
+        # quête finie (plus aucune barre à faire) → on va la rendre ; sinon on ne bouge pas
+        # (une barre illisible, hors de l'écran par ex., compte comme « pas sûr » : on ne rend pas)
+        finished = prog is None or (bool(prog["steps"]) and all(s[3] == "done" for s in prog["steps"]))
+        if prog is None:
+            self.e.log(f"{name}: no quest in the quest log, going to get one.")
         if finished:
             if giver == "black" and time.time() - q.get("last", 0) < BLACK_COOLDOWN:
                 mins = int((BLACK_COOLDOWN - (time.time() - q.get("last", 0))) // 60) + 1
                 self.show(giver, prog, f"Next quest in {mins} min")
                 return ("done", None)
             if prog is not None:
-                self.e.log(f"{name}: “{prog['name']}” complete, handing it in.")
+                self.e.log(f"{name}: “{prog['name'] or 'quest'}” complete, handing it in.")
             if self.talk(giver):
                 if giver == "black":
                     q["last"] = time.time()
-                prog = self.read(giver)
                 if prog is not None:
-                    self.e.log(f"{name}: new quest “{prog['name']}”.")
                     self.cfg["quests_done"] = int(self.cfg.get("quests_done", 0)) + 1
+                prog = self.read(giver)
+                if prog == UNREADABLE:
+                    prog = None
+                if prog is not None:
+                    self.e.log(f"{name}: new quest “{prog['name'] or '(name not read)'}”.")
         self.show(giver, prog)
-        if prog is None:
-            return ("done", None)
+        if prog is None or prog["name"] is None:
+            return ("done", None)            # nom inconnu : on ne sait pas quel champ faire
         return self.plan(giver, prog)
 
     def next_slot(self):
