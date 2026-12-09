@@ -297,6 +297,131 @@ def small_button(master, text, command, primary=False, danger=False, width=96, b
                          corner_radius=16, font=font(12, True), **colors)
 
 
+def _mix(c1, c2, t):
+    """Couleur entre c1 et c2 (« #rrggbb »), t de 0 à 1 — pour les petites animations."""
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+def _ease(t):
+    return 1 - (1 - t) ** 3
+
+
+# =====================================================================
+#  Fenêtres de message (à la place des boîtes grises du système)
+# =====================================================================
+def fade_in(win, ms=160, steps=8):
+    """Apparition en fondu (si le gestionnaire de fenêtres le permet)."""
+    try:
+        win.attributes("-alpha", 0.0)
+    except tk.TclError:
+        return
+
+    def step(i):
+        try:
+            win.attributes("-alpha", _ease(i / steps))
+        except tk.TclError:
+            return
+        if i < steps:
+            win.after(ms // steps, lambda: step(i + 1))
+    step(1)
+
+
+class NatruxDialogs:
+    """Mêmes appels que tkinter.messagebox (askyesno, showinfo, showwarning, showerror), mais
+    avec le style de Natrux : carte arrondie aux couleurs du thème, pastille d'icône, boutons
+    ronds. Bloquant comme l'original ; Entrée = oui / OK, Échap = non / fermer."""
+    KINDS = {"info": ("i", "SEL", "ON_SEL"), "warning": ("!", "HONEY", "ON_HONEY"),
+             "error": ("×", "RED", "BG"), "question": ("?", "HONEY", "ON_HONEY")}
+
+    def __init__(self):
+        self.root = None
+
+    def _show(self, kind, title, message, yes="OK", no=None, parent=None):
+        master = parent or self.root
+        if master is None or not ctk:           # trop tôt : boîte du système
+            from tkinter import messagebox as mb
+            return mb.askyesno(title, message) if no else (mb.showinfo(title, message) or True)
+        g = globals()
+        mark, bg_key, fg_key = self.KINDS[kind]
+        win = ctk.CTkToplevel(master, fg_color=g["BG"])
+        win.title(title)
+        win.resizable(False, False)
+        win.transient(master)
+        result = {"v": False}
+        card = ctk.CTkFrame(win, fg_color=g["CARD"], corner_radius=22, border_width=1, border_color=g["BORDER"])
+        card.pack(padx=14, pady=14, fill="both", expand=True)
+        head = ctk.CTkFrame(card, fg_color="transparent")
+        head.pack(fill="x", padx=22, pady=(20, 0))
+        ctk.CTkLabel(head, text=mark, width=36, height=36, corner_radius=18, fg_color=g[bg_key],
+                     text_color=g[fg_key], font=font(17, True)).pack(side="left")
+        heading = {"info": "Info", "warning": "Heads up", "error": "Something went wrong",
+                   "question": title}[kind]
+        if kind == "question" and title == APP_TITLE:
+            heading = "Natrux"
+        label(head, heading, 18, g["TEXT"], True).pack(side="left", padx=12)
+        label(card, message, 13, g["MUTED"], justify="left", wraplength=440, anchor="w"
+              ).pack(fill="x", padx=22, pady=(14, 18))
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=22, pady=(0, 20))
+
+        def close(v):
+            result["v"] = v
+            try:
+                win.grab_release()
+            except tk.TclError:
+                pass
+            win.destroy()
+        ctk.CTkButton(row, text=yes, command=lambda: close(True), height=38, corner_radius=19,
+                      font=font(13, True), fg_color=g["RED"] if kind == "error" and not no else g["HONEY"],
+                      hover_color=g["HONEY_HOVER"], text_color=g["BG"] if kind == "error" and not no
+                      else g["ON_HONEY"], width=max(96, 9 * len(yes) + 36)).pack(side="right")
+        if no:
+            ctk.CTkButton(row, text=no, command=lambda: close(False), height=38, corner_radius=19,
+                          font=font(13, True), fg_color=g["CARD_2"], hover_color=g["BORDER_2"],
+                          text_color=g["TEXT"], border_width=1, border_color=g["BORDER"],
+                          width=max(90, 9 * len(no) + 36)).pack(side="right", padx=8)
+        win.bind("<Return>", lambda _e: close(True))
+        win.bind("<Escape>", lambda _e: close(False))
+        win.protocol("WM_DELETE_WINDOW", lambda: close(False))
+        win.update_idletasks()
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        try:
+            x = master.winfo_rootx() + (master.winfo_width() - w) // 2
+            y = master.winfo_rooty() + (master.winfo_height() - h) // 3
+            win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        except tk.TclError:
+            pass
+        win.lift()
+        win.focus_force()
+        fade_in(win)
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
+        master.wait_window(win)
+        return result["v"]
+
+    def askyesno(self, title, message, yes="Yes", no="No", parent=None, **_kw):
+        return self._show("question", title, message, yes, no, parent)
+
+    def showinfo(self, title, message, parent=None, **_kw):
+        self._show("info", title, message, parent=parent)
+        return "ok"
+
+    def showwarning(self, title, message, parent=None, **_kw):
+        self._show("warning", title, message, parent=parent)
+        return "ok"
+
+    def showerror(self, title, message, parent=None, **_kw):
+        self._show("error", title, message, parent=parent)
+        return "ok"
+
+
+messagebox = NatruxDialogs()
+
+
 # =====================================================================
 #  Application
 # =====================================================================
@@ -343,6 +468,7 @@ class App:
         self.root.after(100, self._poll)
         self.root.after(1500, self._startup_checks)
         self.root.after(2500, self._update_watch)
+        self.root.after(500, self._pulse)
         self.root.after(1000, self._preview_tick)
         self.root.after(300, self._start_stream)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -438,6 +564,7 @@ class App:
             pass
 
         setup_fonts(self.root)
+        messagebox.root = self.root
         hk = self.cfg["hotkeys"]
 
         # ---- barre du haut : logo · menus · état et boutons ----
@@ -509,12 +636,17 @@ class App:
             "paths": self._page_paths, "settings": self._page_settings,
         }
         self.scrollables = []
+        # Toutes les pages sont posées l'une sur l'autre (même case de la grille) : changer de
+        # page = mettre la bonne devant. Rien n'est re-disposé ni redessiné, c'est instantané.
+        self.content.grid_rowconfigure(0, weight=1)
+        self.content.grid_columnconfigure(0, weight=1)
         for key, _, _ in self.PAGES:
             if key == "settings":
                 frame = ctk.CTkFrame(self.content, fg_color="transparent")
             else:
                 frame = self.scroll_frame(self.content)
             builders[key](frame)
+            frame.grid(row=0, column=0, sticky="nsew")
             self.pages[key] = frame
         self.current_page = None
         self._wheel_acc = 0.0
@@ -589,20 +721,24 @@ class App:
 
     def show_page(self, key):
         self.current_page = key
-        for k, f in self.pages.items():
-            f.pack_forget()
         # Gather a son titre dans sa première tuile
         if key == "gather":
             self.title_row.pack_forget()
         elif not self.title_row.winfo_ismapped():
             self.title_row.pack(fill="x", padx=32, pady=(22, 2), before=self.content)
-        self.pages[key].pack(fill="both", expand=True)
-        self.root.after_idle(lambda: self._repaint_page(key))
+        self._raise(self.pages[key])
+        prev = getattr(self, "_nav_active", None)
+        self._nav_active = key
         for k, b in self.nav_buttons.items():
             active = k == key
-            b.configure(fg_color=SEL if active else "transparent",
-                        hover_color=SEL_HOVER if active else CARD_2,
-                        text_color=ON_SEL if active else MUTED)
+            b.configure(hover_color=SEL_HOVER if active else CARD_2)
+            if active and k != prev:
+                self.fade_colors(b, CARD, SEL, MUTED, ON_SEL)      # la pastille « s'allume »
+            elif k == prev and not active:
+                self.fade_colors(b, SEL, CARD, ON_SEL, MUTED, end_bg="transparent")
+            else:
+                b.configure(fg_color=SEL if active else "transparent",
+                            text_color=ON_SEL if active else MUTED)
         _, title, sub = next(p for p in self.PAGES if p[0] == key)
         self.page_title.configure(text=title)
         self.page_sub.configure(text=sub)
@@ -614,6 +750,78 @@ class App:
             self.page_icon.pack(side="left", padx=(0, 16), before=self._titles_box)
         else:
             self.page_icon.pack_forget()
+
+    @staticmethod
+    def _raise(frame):
+        """Met une page devant les autres (pour un CTkScrollableFrame : son cadre extérieur)."""
+        outer = getattr(frame, "_parent_frame", frame)
+        tk.Misc.tkraise(outer)
+
+    # ---------------- petites animations ----------------
+    def fade_colors(self, w, bg0, bg1, fg0, fg1, end_bg=None, steps=6, ms=16):
+        """Couleurs d'un bouton qui changent en douceur (menu, onglets)."""
+        if not self.cfg.get("animations", True):
+            w.configure(fg_color=end_bg or bg1, text_color=fg1)
+            return
+
+        def step(i):
+            t = _ease(i / steps)
+            try:
+                if i < steps:
+                    w.configure(fg_color=_mix(bg0, bg1, t), text_color=_mix(fg0, fg1, t))
+                    self.root.after(ms, lambda: step(i + 1))
+                else:
+                    w.configure(fg_color=end_bg or bg1, text_color=fg1)
+            except (tk.TclError, ValueError):
+                pass
+        step(1)
+
+    def _pulse(self):
+        """Le point d'état « respire » pendant que la macro tourne."""
+        e = self.engine
+        running = e is not None and e.is_alive() and getattr(self, "_state_color", None) == GREEN
+        if running and self.cfg.get("animations", True):
+            import math
+            self._pulse_t = (getattr(self, "_pulse_t", 0) + 1) % 30
+            t = (math.sin(self._pulse_t / 30 * 2 * math.pi) + 1) / 2
+            try:
+                self.state_dot.configure(text_color=_mix(GREEN, CARD, 0.65 * t))
+            except tk.TclError:
+                pass
+        self.root.after(50, self._pulse)
+
+    def toast(self, text, kind="info", ms=3200):
+        """Petite notification en bas à droite qui glisse puis s'en va."""
+        if not self.cfg.get("animations", True):
+            return
+        colors = {"info": (CARD, TEXT, SEL), "ok": (CARD, TEXT, GREEN),
+                  "warn": (CARD, TEXT, HONEY), "error": (CARD, TEXT, RED)}[kind]
+        t = ctk.CTkFrame(self.root, fg_color=colors[0], corner_radius=16, border_width=1,
+                         border_color=colors[2])
+        ctk.CTkLabel(t, text="●", text_color=colors[2], font=font(12)).pack(side="left", padx=(14, 6), pady=10)
+        label(t, text if len(text) < 120 else text[:118] + "…", 13, colors[1], True, wraplength=380,
+              justify="left").pack(side="left", padx=(0, 16), pady=8)
+        toasts = [w for w in getattr(self, "_toasts", []) if w.winfo_exists()]
+        self._toasts = toasts + [t]
+        t.update_idletasks()
+        base = 24 + sum(w.winfo_reqheight() + 10 for w in toasts)
+
+        def place(y):
+            try:
+                t.place(relx=1.0, rely=1.0, x=-24, y=-y, anchor="se")
+                t.lift()
+            except tk.TclError:
+                pass
+
+        def slide(i, frm, to, then=None):
+            y = frm + (to - frm) * _ease(i / 8)
+            place(y)
+            if i < 8:
+                self.root.after(16, lambda: slide(i + 1, frm, to, then))
+            elif then:
+                then()
+        slide(0, base - 40, base)
+        self.root.after(ms, lambda: slide(0, base, base - 60, lambda: t.destroy()))
 
     def _repaint_page(self, key):
         """Force un redessin complet de la page affichée. Sous Wayland (XWayland), Tk ne reçoit
@@ -1475,6 +1683,10 @@ class App:
 
 
     def _settings_look(self, page):
+        anim = Card(page, "Animations", "Pages that slide in, menu colours that fade, a breathing status "
+                    "dot and small notifications in the corner.")
+        anim.pack(fill="x", padx=12, pady=6)
+        self.switch(anim.body, self.cfg, "animations", "Animations and notifications").pack(anchor="w")
         look = Card(page, "Theme", "How Natrux looks. Natrux restarts to apply it.")
         look.pack(fill="x", padx=12, pady=6)
         row = ctk.CTkFrame(look.body, fg_color="transparent")
@@ -1753,6 +1965,8 @@ class App:
         side.pack_propagate(False)
         body = ctk.CTkFrame(wrap, fg_color="transparent")
         body.pack(side="left", fill="both", expand=True)
+        body.grid_rowconfigure(0, weight=1)
+        body.grid_columnconfigure(0, weight=1)
         self._settings_frames, self._settings_btns = {}, {}
         for name, sub in self.SETTINGS_SECTIONS:
             b = ctk.CTkButton(side, text=name, anchor="w", height=40, corner_radius=12,
@@ -1763,6 +1977,7 @@ class App:
             frame = (ctk.CTkFrame(body, fg_color="transparent") if name == "Log"
                      else self.scroll_frame(body))
             builders[name](frame)
+            frame.grid(row=0, column=0, sticky="nsew")
             self._settings_frames[name] = frame
         app = self
 
@@ -1775,16 +1990,18 @@ class App:
             def set(self, name):
                 if name not in app._settings_frames:
                     return
-                for n, f in app._settings_frames.items():
-                    if n != name:
-                        f.pack_forget()
-                    app._settings_btns[n].configure(
-                        fg_color=SEL if n == name else "transparent",
-                        text_color=ON_SEL if n == name else TEXT,
-                        hover_color=SEL_HOVER if n == name else CARD_2)
-                app._settings_frames[name].pack(fill="both", expand=True)
+                prev = self.current
+                for n in app._settings_frames:
+                    b = app._settings_btns[n]
+                    b.configure(hover_color=SEL_HOVER if n == name else CARD_2)
+                    if n == name and n != prev:
+                        app.fade_colors(b, CARD, SEL, TEXT, ON_SEL)
+                    elif n == prev and n != name:
+                        app.fade_colors(b, SEL, CARD, ON_SEL, TEXT, end_bg="transparent")
+                    elif n != name:
+                        b.configure(fg_color="transparent", text_color=TEXT)
+                app._raise(app._settings_frames[name])
                 self.current = name
-                app.root.after_idle(lambda: app._repaint_page("settings") if hasattr(app, "_repaint_page") else None)
         self.settings_tabs = Nav()
         self._tabs_restyle = lambda: None
         self.settings_tabs.set("General")
@@ -1930,9 +2147,10 @@ class App:
         if self.engine and self.engine.is_alive():
             self.log("The yellow “Update” button at the top updates Natrux once the macro is stopped.")
             return
-        if messagebox.askyesno(APP_TITLE, f"A new version of Natrux is on GitHub "
+        if messagebox.askyesno("Update available", f"A new version of Natrux is on GitHub "
                                f"({n} change{'s' if n > 1 else ''}):\n\n{changes}\n\n"
-                               "Update now? Natrux restarts afterwards. Your settings are kept."):
+                               "Natrux restarts afterwards. Your settings are kept.",
+                               yes="Update now", no="Later"):
             self.update_now()
 
     def update_now(self):
@@ -2064,6 +2282,7 @@ class App:
         self._viewer_photo = None
         self._viewer_frames = []
         v.protocol("WM_DELETE_WINDOW", self._close_viewer)
+        fade_in(v)
 
     def _close_viewer(self):
         v = getattr(self, "viewer", None)
@@ -2507,7 +2726,12 @@ class App:
             short = "Stopped"
         else:
             short = "Running"
+        prev_short = getattr(self, "_state_short", None)
+        self._state_color, self._state_short = color, short
         self.state_dot.configure(text_color=color)
+        if prev_short is not None and short != prev_short and short in ("Running", "Paused", "Stopped"):
+            self.toast({"Running": "Macro running", "Paused": "Paused", "Stopped": "Macro stopped"}[short],
+                       {"Running": "ok", "Paused": "warn", "Stopped": "info"}[short])
         self.state_text.configure(text=short, text_color=MUTED if text == "Ready" else TEXT)
         if getattr(self, "live_phase", None) is not None:
             self.live_phase.configure(text=text if len(text) < 60 else text[:58] + "…")
@@ -2527,6 +2751,12 @@ class App:
                 kind = item[0]
                 if kind == "log":
                     self._append_log(item[1])
+                    msg = str(item[1])
+                    if msg.startswith("[!]"):
+                        self.toast(msg[3:].strip(), "warn")
+                    elif msg.startswith(("Collected:", "Bag converted", "Update available", "Rejoining",
+                                         "Bee Swarm is loaded", "Starting now")):
+                        self.toast(msg, "ok")
                 elif kind == "status":
                     self._set_state(item[1])
                 elif kind == "hotkey":

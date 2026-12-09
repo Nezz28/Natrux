@@ -113,7 +113,8 @@ def _defaults():
         "webhook_url": "",
         "auto_rejoin": True,            # rejoindre le serveur privé après une déconnexion / un crash
         "hotkeys_focus_only": True,     # F1 / F2 / F3 seulement quand Natrux a le focus
-        "update_check": True,           # chercher les mises à jour sur GitHub
+        "update_check": True,
+        "animations": True,             # petites animations et notifications           # chercher les mises à jour sur GitHub
         "discord_user_id": "",          # pour être mentionné (ping) : reset imprévu, déconnexion, AFK
         "keys": {
             "forward": "KEY_W", "left": "KEY_A", "back": "KEY_S", "right": "KEY_D",
