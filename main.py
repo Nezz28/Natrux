@@ -959,6 +959,7 @@ class App:
 
     # ---------------- page Collecte ----------------
     def _page_collect(self, page):
+        self._collect_timers = []
         card = Card(page, "Natro collectibles", "Done between two gathers once their cooldown is over.")
         card.pack(fill="x", padx=12, pady=6)
         grid = card.body
@@ -975,8 +976,13 @@ class App:
             label(tile, name, 13, TEXT, True).pack(side="left")
             h = cooldown // 3600
             label(tile, f"{h} h" if h else f"{cooldown // 60} min", 12).pack(side="right", padx=14)
+            # minuteur : prêt / dans combien de temps (d'après la dernière visite de la macro)
+            timer = label(tile, "", 12, TEXT, True)
+            timer.pack(side="right")
+            self._collect_timers.append((timer, cid, cooldown))
 
         self._bosses_card(page)
+        self.root.after(500, self._tick_collect_timers)
 
         self.collect_card = Card(page, "My collectibles (recorded paths)", (
             "For something Natro doesn't handle: record the path from your hive and press E "
@@ -992,6 +998,22 @@ class App:
                                         border_color=BORDER, text_color=TEXT)
         self.new_collect.pack(side="left")
         small_button(add, "+ Add", self._add_collect, primary=True).pack(side="left", padx=8)
+
+    def _tick_collect_timers(self):
+        now = time.time()
+        for lbl, cid, cooldown in self._collect_timers:
+            st = self.cfg["collects"].get(cid, {})
+            if not st.get("enabled"):
+                txt = ""
+            elif not st.get("last"):
+                txt = "ready"
+            else:
+                left = int(st["last"] + cooldown - now)
+                txt = "ready" if left <= 0 else (
+                    f"in {left // 3600} h {left // 60 % 60:02d}" if left >= 3600 else f"in {left // 60 + 1} min")
+            if lbl.cget("text") != txt:
+                lbl.configure(text=txt, text_color=GREEN if txt == "ready" else TEXT)
+        self.root.after(5000, self._tick_collect_timers)
 
     def _page_boost(self, page):
         boost = Card(page, "Field boosters", "Uses the booster, then goes gathering (45 min cooldown).")

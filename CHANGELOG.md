@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Collectible timers**: when the Wealth Clock (or a dispenser) isn't ready, the macro reads the
+  time left shown in the game and comes back right then, instead of waiting a whole cooldown. The
+  Collect/Kill page shows *ready* or *in 41 min* next to each enabled collectible.
+- Quests: when Natro's pictures of the quest titles don't match under Sober, the title is read
+  with OCR and matched to the closest known quest. The quest log is scrolled more patiently
+  until the bear (Polar Bear, Black Bear, Bucko, Riley) is found, reading the names as text too. A picture is saved
+  (`settings/debug_quest_<giver>.png`) when the quest log still can't be read.
 - Pine Tree: back to the older Natro return path (v1.0.0.3): along the top towards Polar Bear,
   then the glider down to the hive. The newer cannon path got stuck in the corner tree or missed
   the jump to the cannon under Sober.

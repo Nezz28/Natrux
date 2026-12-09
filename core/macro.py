@@ -1232,6 +1232,7 @@ class Engine(threading.Thread):
             if cid == "royaljellydis" and self.natro_vars()["MoveMethod"].lower() == "walk":
                 self.warn_once("rj", "Royal Jelly Dispenser needs the “Cannon” method.")
                 continue
+            collected, left = False, None
             for attempt in range(2):
                 self.reset_character(convert=True)
                 self.set_phase(f"Collecting: {name}" + (" (attempt 2)" if attempt else ""))
@@ -1242,8 +1243,23 @@ class Engine(threading.Thread):
                     self.wait(0.5)
                 if self.press_e_if_prompt():
                     self.log(f"Collected: {name}.")
+                    collected = True
                     break
-            st["last"] = time.time()
+                # pas de bouton E : pas encore prêt ? on lit le temps restant affiché par le jeu
+                left = self.read_cooldown_left()
+                if left:
+                    break
+            now = time.time()
+            if collected:
+                st["last"] = now
+            elif left:
+                # minuteur : on revient pile quand le jeu dit que ce sera prêt (+30 s de marge)
+                st["last"] = now + left + 30 - cooldown
+                self.log(f"{name} not ready yet: back in {report.duration(left + 30)} (timer set).")
+            else:
+                st["last"] = now + 15 * 60 - cooldown
+                self.log(f"{name}: not collected and no time left shown; trying again in 15 min.")
+                self.debug_shot(f"collect_{cid}")
             self.cfg["collects"][cid] = st
             self.save_cfg()
         for c in self.cfg.get("custom_collects", []):
@@ -1257,6 +1273,27 @@ class Engine(threading.Thread):
             self.wait(1)
             c["last"] = time.time()
             self.save_cfg()
+
+    def read_cooldown_left(self):
+        """Temps restant affiché près d'un objet pas encore prêt (panneau au-dessus, message),
+        lu à l'écran (OCR). None si rien de lisible."""
+        if not (self.vision.available() and report.ocr_available()):
+            return None
+        try:
+            img = self.screen.grab()
+            if img is None:
+                return None
+            reg = self.vision.region()
+            if reg:
+                img = img.crop(tuple(reg))
+            W, H = img.size
+            txt = report.ocr_text(img.crop((int(W * 0.15), int(H * 0.08), int(W * 0.85), int(H * 0.8))))
+        except Exception:  # noqa: BLE001
+            return None
+        left = report.parse_duration(txt)
+        self.dlog(f"Cooldown text read: {' '.join(txt.split())[:80]!r} → "
+                  f"{report.duration(left) if left else 'nothing'}")
+        return left
 
     def do_boosters(self):
         for bid, name, cooldown, after in natro.BOOSTERS:

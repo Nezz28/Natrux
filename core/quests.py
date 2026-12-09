@@ -220,35 +220,91 @@ class QuestManager:
         oy = self.oy(f)
         return self.sub(f, 30, oy + 180, 30, 400).copy()
 
+    def _find_header_ocr(self, f, giver):
+        """Si l'image de Natro ne correspond pas : on lit le texte du journal et on cherche le nom
+        du PNJ (« Polar Bear », « Black Bear »…). Renvoie le y de l'en-tête ou None."""
+        from PIL import Image
+        from . import report
+        if not report.ocr_available():
+            return None
+        H = f.shape[0]
+        top, bottom = 150, max(560, H - 100)
+        area = self.sub(f, 0, top, 310, bottom - top)
+        words = report.ocr_words(Image.fromarray(area.clip(0, 255).astype("uint8")))
+        first, second = (GIVERS[giver][0].lower().split() + [""])[:2]
+        for i, (w, x, y, ww, hh) in enumerate(words):
+            if w.lower().strip(":.,") == first and i + 1 < len(words) \
+                    and words[i + 1][0].lower().strip(":.,").startswith(second[:4]):
+                self.e.dlog(f"Quest log: “{GIVERS[giver][0]}” read at y={y + top}")
+                return y + top
+        return None
+
     def scroll_to_header(self, giver):
-        """Fait défiler le journal jusqu'à l'en-tête du PNJ. Renvoie (image, y) ou (None, None)."""
-        prev = None
-        for i in range(70):
+        """Fait défiler le journal, doucement, jusqu'à l'en-tête du PNJ (Polar Bear, Black Bear,
+        Bucko, Riley). On prend le temps : un cran à la fois, et on ne conclut « bas du journal »
+        qu'après deux images identiques de suite. Renvoie (image, y) ou (None, None)."""
+        prev, same = None, 0
+        for i in range(90):
             f = self.frame()
             y = self._find_header(f, giver)
+            if y is None and i % 3 == 0:       # lecture du texte : un peu lente, pas à chaque cran
+                y = self._find_header_ocr(f, giver)
             if y is not None:
                 return f, y
             oy = self.oy(f)
             if i == 0:                         # tout en haut d'abord
                 self.e.scroll_at(30, oy + 200, 50)
-                self.e.wait(0.3)
+                self.e.wait(0.6)
                 prev = self._log_strip(self.frame())
                 continue
             self.e.scroll_at(30, oy + 200, -1)
-            self.e.wait(0.5)
+            self.e.wait(0.7)
             strip = self._log_strip(self.frame())
             if prev is not None and strip.shape == prev.shape and abs(strip - prev).max() <= 50:
-                return None, None              # bas du journal atteint
+                same += 1
+                if same >= 2:
+                    f = self.frame()           # dernière chance, en lisant le texte
+                    y = self._find_header(f, giver) or self._find_header_ocr(f, giver)
+                    return (f, y) if y is not None else (None, None)
+            else:
+                same = 0
             prev = strip
         return None, None
+
+    def ocr_title(self, f, start, giver):
+        """Les petites images des titres viennent de Natro (Windows) : sous Sober le texte est
+        rendu un peu autrement et la comparaison échoue. On lit alors le titre (OCR) et on prend
+        la quête connue au nom le plus proche."""
+        import difflib
+        from PIL import Image
+        from . import report
+        if not report.ocr_available():
+            return None
+        top = max(0, start - 34)
+        area = f[top:start, 0:306]
+        if area.size == 0:
+            return None
+        txt = " ".join(report.ocr_text(Image.fromarray(area.clip(0, 255).astype("uint8")), 7).split())
+        names = list(QUESTS[giver])
+        low = {n.lower(): n for n in names}
+        hit = difflib.get_close_matches(txt.lower(), list(low), n=1, cutoff=0.6)
+        if not hit:      # le titre peut être collé à d'autres mots : on cherche chaque nom dedans
+            hit = [k for k in low if k in txt.lower()][:1]
+        self.e.dlog(f"Quest title read: {txt!r} → {low[hit[0]] if hit else 'no match'}")
+        return low[hit[0]] if hit else None
 
     # ------------------------------------------------------------ lecture d'une quête
     def read(self, giver):
         """nm_*QuestProg : renvoie {"name", "steps": [(n, action, cible, état)]} ou None."""
         if not self.open_questlog():
+            self.e.warn_once("qopen", "Quests: couldn't open the quest log.")
+            self.e.debug_shot("quest_log")
             return None
         f, head_y = self.scroll_to_header(giver)
         if f is None:
+            # le bloc « Polar Bear » n'a pas été trouvé en faisant défiler le journal
+            self.e.warn_once("qhead" + giver, f"{GIVERS[giver][0]}: not found in the quest log.")
+            self.e.debug_shot(f"quest_{giver}")
             return None
         H = f.shape[0]
         self.e.mouse_move(350, self.oy(f) + 100)
@@ -257,12 +313,17 @@ class QuestManager:
         head_y = self._find_header(f, giver) or head_y
         gap = find(self.sub(f, 0, head_y, 306, H - head_y), _t("questbargap"), 5)
         if gap is None:
+            self.e.warn_once("qgap" + giver, f"{GIVERS[giver][0]}: quest bars not found in the quest log.")
+            self.e.debug_shot(f"quest_{giver}")
             return None
         start = head_y + gap[1]
         title_area = self.sub(f, 0, start - 30, 306, 30)
         quest = next((n for n in QUESTS[giver] if find(title_area, _t(n.lower()), 10)), None)
         if quest is None:
+            quest = self.ocr_title(f, start, giver)
+        if quest is None:
             self.e.warn_once("qname" + giver, f"{GIVERS[giver][0]}: quest name not recognized.")
+            self.e.debug_shot(f"quest_{giver}")
             return None
         steps = QUESTS[giver][quest]
         # toute la quête doit être visible (sinon on descend un peu)

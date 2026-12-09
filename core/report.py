@@ -50,6 +50,66 @@ def _ocr(img):
     return p.stdout.decode(errors="ignore").strip().replace(" ", "")
 
 
+def ocr_text(img, psm=11):
+    """Texte libre (titres de quête, minuteurs…). Image PIL ; agrandie et passée en noir et blanc."""
+    if not ocr_available() or img is None:
+        return ""
+    g = img.convert("L")
+    g = g.resize((g.width * 3, g.height * 3), Image.LANCZOS)
+    buf = io.BytesIO()
+    g.save(buf, "PNG")
+    try:
+        p = subprocess.run(["tesseract", "stdin", "stdout", "--psm", str(psm)],
+                           input=buf.getvalue(), capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return p.stdout.decode(errors="ignore")
+
+
+def ocr_words(img, psm=11):
+    """Mots lus avec leur position : [(texte, x, y, l, h)] en pixels de l'image donnée."""
+    if not ocr_available() or img is None:
+        return []
+    g = img.convert("L")
+    g = g.resize((g.width * 3, g.height * 3), Image.LANCZOS)
+    buf = io.BytesIO()
+    g.save(buf, "PNG")
+    try:
+        p = subprocess.run(["tesseract", "stdin", "stdout", "--psm", str(psm), "tsv"],
+                           input=buf.getvalue(), capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = []
+    for line in p.stdout.decode(errors="ignore").splitlines()[1:]:
+        c = line.split("\t")
+        if len(c) >= 12 and c[11].strip():
+            try:
+                out.append((c[11].strip(), int(c[6]) // 3, int(c[7]) // 3, int(c[8]) // 3, int(c[9]) // 3))
+            except ValueError:
+                pass
+    return out
+
+
+_DUR = [
+    (re.compile(r"(\d{1,2})\s*h\D{0,3}(\d{1,2})\s*m", re.I), lambda m: int(m[1]) * 3600 + int(m[2]) * 60),
+    (re.compile(r"(\d{1,2}):(\d{2}):(\d{2})"), lambda m: int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])),
+    (re.compile(r"(\d{1,3})\s*m(?:in)?\D{0,3}(\d{1,2})\s*s", re.I), lambda m: int(m[1]) * 60 + int(m[2])),
+    (re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])"), lambda m: int(m[1]) * 60 + int(m[2])),
+    (re.compile(r"(\d{1,3})\s*(?:min|minutes|m)\b", re.I), lambda m: int(m[1]) * 60),
+]
+
+
+def parse_duration(text):
+    """Premier temps restant lisible dans un texte (« 52:10 », « 1h 05m », « 12 min »…), en s."""
+    for rx, conv in _DUR:
+        m = rx.search(text or "")
+        if m:
+            v = conv(m)
+            if 0 < v <= 24 * 3600:
+                return v
+    return None
+
+
 def read_honey(img):
     """Nombre de miel affiché en haut de l'écran (barre « Honey »), ou None si la lecture est douteuse.
     Deux réglages de lecture doivent donner le même nombre, au bon format (groupes de 3 chiffres)."""
