@@ -1844,7 +1844,10 @@ class App:
         row = ctk.CTkFrame(upd.body, fg_color="transparent")
         row.pack(fill="x")
         small_button(row, "Check now", lambda: self.check_updates(quiet=False), width=120).pack(side="left")
-        small_button(row, "Update now", self.update_now, primary=True, width=120).pack(side="left", padx=8)
+        # « Update now » n'apparaît que lorsqu'une mise à jour a été trouvée
+        self.about_update_btn = small_button(row, "Update now", self.update_now, primary=True, width=120)
+        self.about_update_info = label(row, "", 12)
+        self.about_update_info.pack(side="left", padx=12)
 
         credits = Card(page, "Credits")
         credits.pack(fill="x", padx=12, pady=6)
@@ -1891,8 +1894,10 @@ class App:
                 return
             if n:
                 self.q.put(("call", lambda: self._offer_update(n, log, head, quiet)))
-            elif not quiet:
-                self.log("Natrux is up to date.")
+            else:
+                self.q.put(("call", self._no_update))
+                if not quiet:
+                    self.log("Natrux is up to date.")
         threading.Thread(target=worker, daemon=True).start()
 
     def _update_watch(self):
@@ -1902,11 +1907,22 @@ class App:
             self.check_updates(quiet=True)
         self.root.after(5 * 60 * 1000, self._update_watch)
 
+    def _no_update(self):
+        for w in (getattr(self, "btn_update", None), getattr(self, "about_update_btn", None)):
+            if w is not None:
+                w.pack_forget()
+        if getattr(self, "about_update_info", None) is not None:
+            self.about_update_info.configure(text="Natrux is up to date.")
+
     def _offer_update(self, n, changes, head="", quiet=False):
         # le bouton jaune en haut reste visible tant que la mise à jour n'est pas faite
         self.btn_update.configure(text="Update")
         if not self.btn_update.winfo_ismapped():
             self.btn_update.pack(side="left", padx=(0, 8), before=self._state_pill)
+        if getattr(self, "about_update_btn", None) is not None:
+            if not self.about_update_btn.winfo_ismapped():
+                self.about_update_btn.pack(side="left", padx=8, before=self.about_update_info)
+            self.about_update_info.configure(text=f"{n} new change{'s' if n > 1 else ''} on GitHub.")
         if quiet and head and head == getattr(self, "_offered_head", None):
             return                               # déjà proposée : pas de fenêtre à chaque vérification
         self._offered_head = head
