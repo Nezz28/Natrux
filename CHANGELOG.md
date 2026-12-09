@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Gather live tile shows the speed the macro reads right now (e.g. *Speed 50 · haste x5, bear
+  morph*), to check the speed buffs at a glance.
 - **Detailed log** (Settings → Log, on by default): every step is written down — each path and
   how long it took, every walk of a path, camera turns, each pattern pass with the bag, drift
   compensation (where the sprinkler was, which way, whether it got back), bag every 10 % and every

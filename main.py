@@ -697,6 +697,10 @@ class App:
                                      font=font(11, mono=True), text_color=MUTED, fg_color=BG, corner_radius=13,
                                      height=26)
         self.live_res.pack(side="left")
+        # vitesse lue à l'écran par la macro (haste, ours…), mise à jour en direct
+        self.live_speed = ctk.CTkLabel(tags, text="", font=font(11, True), text_color=ON_HONEY,
+                                       fg_color=HONEY, corner_radius=13, height=26)
+        self._live_speed_text = None
         bar = ctk.CTkFrame(live, fg_color=BG, corner_radius=16, border_width=1, border_color=BORDER)
         self._live_overlays.append(bar)
         bar.place(relx=0.5, rely=1, y=-16, anchor="s", relwidth=0.95)
@@ -1920,6 +1924,19 @@ class App:
         threading.Thread(target=worker, daemon=True).start()
         self._stream_show()
 
+    def _update_live_speed(self):
+        e = self.engine
+        txt = getattr(e, "speed_text", "") if (e is not None and e.is_alive()) else ""
+        if txt == self._live_speed_text:
+            return
+        self._live_speed_text = txt
+        if txt:
+            self.live_speed.configure(text=txt)
+            if not self.live_speed.winfo_ismapped():
+                self.live_speed.pack(side="left", padx=(6, 0))
+        else:
+            self.live_speed.pack_forget()
+
     def _rounded_live(self, img):
         """Coins arrondis de l'image dans la tuile (masque gardé tant que la taille ne change pas)."""
         size, mask = self._live_mask
@@ -1968,6 +1985,7 @@ class App:
                 self._live_on = True
         if ready and "log" in out:
             self._show_preview(out["log"])
+        self._update_live_speed()
         if viewer_open and "viewer" in out:
             img = out["viewer"]
             photo = self._viewer_photo

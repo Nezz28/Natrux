@@ -431,6 +431,8 @@ class Engine(threading.Thread):
         """Dit dans le journal quand les buffs de vitesse changent (au plus toutes les 5 s),
         et garde une image de la bande lue (settings/debug_buffs.png) pour vérifier."""
         what = movespeed.describe(b)
+        base = float(self.cfg["move_speed"])
+        self.speed_text = (f"Speed {v:.0f} · {what}" if what else f"Speed {base:g}")
         last, at = self._speed_note
         # le journal suit à quelques secondes près (la vitesse, elle, est relue toutes les 50 ms ;
         # sans délai les piles de haste qui montent rempliraient le journal)
