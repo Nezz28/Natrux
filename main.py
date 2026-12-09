@@ -1039,6 +1039,9 @@ class App:
             set_if_changed(self.honey_note, text="")
         elif e is None or not e.is_alive():
             set_if_changed(self.honey_note, text="Read from the game's honey counter while the macro runs.")
+        else:
+            set_if_changed(self.honey_note, text="Reading the game's honey counter… the first figure shows "
+                                                 "after about 2 minutes.")
 
     def _field_menu_icons(self, menu):
         """Icône de chaque champ dans la liste déroulante."""

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Honey / hour works without tesseract**: Natrux now reads the game's honey counter itself (it
+  learned the digits from real Sober screenshots), once a minute while the macro runs. The first
+  figure shows after about 2 minutes.
 - **Quests: no more pointless trips to the quest giver.** Natrux reads the quest log at the hive and
   only goes to Polar Bear (or the others) when there is no quest at all (to take one) or when every
   bar is green (to hand it in). If it can't read the name of the quest, it still reads the bars and

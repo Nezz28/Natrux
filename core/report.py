@@ -110,15 +110,82 @@ def parse_duration(text):
     return None
 
 
+def _honey_digits(yellow):
+    """Lit le compteur sans tesseract : on repère les virgules (petites taches en bas de la ligne),
+    les chiffres sont à pas fixe autour d'elles, et chacun est comparé aux chiffres appris
+    (core/honey_digits.py). Renvoie l'entier, ou None si un seul chiffre est douteux."""
+    from .honey_digits import DIGITS
+    m = yellow > 70
+    cols = m.any(0)
+    comps, x, W = [], 0, m.shape[1]
+    while x < W:
+        if cols[x]:
+            x0 = x
+            while x < W and cols[x]:
+                x += 1
+            r = np.where(m[:, x0:x].any(1))[0]
+            comps.append((x0, x, r[0], r[-1] + 1))
+        else:
+            x += 1
+    if not comps:
+        return None
+    main = [comps[0]]                     # le nombre lui-même, pas le « (+5,694/sec) » à droite
+    for c in comps[1:]:
+        if c[0] - main[-1][1] > 10:
+            break
+        main.append(c)
+    tall = [c for c in main if c[3] - c[2] > 5]
+    if not tall:
+        return None
+    top, bot = min(c[2] for c in tall), max(c[3] for c in tall)
+    commas = [c[0] for c in main if c[2] >= top + (bot - top) * 0.6 and c[1] - c[0] <= 3]
+    if not commas:
+        return None
+    p = (commas[1] - commas[0] - 4) / 3 if len(commas) >= 2 else 7.0     # pas entre deux chiffres
+    if not 5 <= p <= 12:
+        return None
+    xs, k = [], 1
+    while k <= 3 and commas[0] - round(p * k) >= main[0][0] - 2:
+        xs.insert(0, commas[0] - round(p * k))
+        k += 1
+    for cx in commas:
+        xs += [cx + round(4 * p / 7) + round(p * k) for k in range(3)]
+    w = round(p) - 1
+    tpl = {d: np.array(v) for d, v in DIGITS.items()}
+    out = ""
+    for x in xs:
+        if x < 0 or x + w > W:
+            return None
+        cell = Image.fromarray(yellow[top:bot, x:x + w].astype("uint8")).resize((6, 9), Image.BILINEAR)
+        c = np.asarray(cell).astype(float)
+        c -= c.mean()
+        n = np.linalg.norm(c)
+        if n == 0:
+            return None
+        c /= n
+        scores = sorted(((float((c * t).sum()), d) for d, t in tpl.items()), reverse=True)
+        if scores[0][0] < 0.85 or scores[0][0] - scores[1][0] < 0.08:
+            return None
+        out += scores[0][1]
+    return int(out) if out else None
+
+
 def read_honey(img):
     """Nombre de miel affiché en haut de l'écran (barre « Honey »), ou None si la lecture est douteuse.
-    Deux réglages de lecture doivent donner le même nombre, au bon format (groupes de 3 chiffres)."""
-    if not ocr_available() or img is None:
+    D'abord avec les chiffres appris (pas besoin de tesseract), sinon avec tesseract : deux réglages
+    de lecture doivent alors donner le même nombre, au bon format (groupes de 3 chiffres)."""
+    if img is None or np is None:
         return None
     W = img.size[0]
     c = W // 2
     crop = np.asarray(img.convert("RGB").crop((c - 245, 22, c - 10, 58))).astype(int)
     yellow = np.clip((crop[..., 0] + crop[..., 1]) / 2 - crop[..., 2], 0, 255)   # texte jaune du miel
+    try:
+        v = _honey_digits(yellow)
+    except (ValueError, IndexError):
+        v = None
+    if v is not None or not ocr_available():
+        return v
     reads = []
     for thr in (60, 80):
         m = Image.fromarray(np.where(yellow > thr, 0, 255).astype("uint8"))

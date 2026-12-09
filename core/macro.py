@@ -899,7 +899,7 @@ class Engine(threading.Thread):
         while not self._stop_ev.is_set():
             interval = max(float(self.cfg.get("bag_check_interval_s", 1)), 0.3)
             if self._run_ev.is_set():
-                pct = None
+                pct, f = None, None
                 method = self.cfg.get("bag_method", "natro")
                 if method != "off":
                     f = self.vision.frame()
@@ -915,6 +915,14 @@ class Engine(threading.Thread):
                         self._bag_logged = pct
                         self.dlog(f"Bag {pct} %")
                     self.bag = (pct, time.time())
+                # compteur de miel : une lecture par minute (courbe du miel par heure)
+                if f is not None and time.time() - getattr(self, "_honey_t", 0) >= 60:
+                    self._honey_t = time.time()
+                    try:
+                        from PIL import Image
+                        self.stats.add_honey(report.read_honey(Image.fromarray(f.clip(0, 255).astype("uint8"))))
+                    except Exception:  # noqa: BLE001
+                        pass
             self._stop_ev.wait(interval)
 
     def bag_percent(self):
@@ -1380,8 +1388,8 @@ class Engine(threading.Thread):
 
     # =============================================================== boucle
     def sample_honey(self):
-        """Lit le compteur de miel du jeu (OCR) pour le miel par heure. Sans tesseract : rien."""
-        if not self.vision.available() or not report.ocr_available():
+        """Lit le compteur de miel du jeu pour le miel par heure (chiffres appris, ou tesseract)."""
+        if not self.vision.available():
             return
         f = self.frame()
         if f is None:
