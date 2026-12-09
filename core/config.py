@@ -111,6 +111,9 @@ def _defaults():
         "bag_check_interval_s": 1.0,
         "bag": {"p1": None, "p2": None, "empty_ref": None, "threshold": 60, "points": 40},
         "webhook_url": "",
+        "auto_rejoin": True,            # rejoindre le serveur privé après une déconnexion / un crash
+        "hotkeys_focus_only": True,     # F1 / F2 / F3 seulement quand Natrux a le focus
+        "update_check": True,           # chercher les mises à jour sur GitHub
         "discord_user_id": "",          # pour être mentionné (ping) : reset imprévu, déconnexion, AFK
         "keys": {
             "forward": "KEY_W", "left": "KEY_A", "back": "KEY_S", "right": "KEY_D",

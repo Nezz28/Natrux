@@ -2,8 +2,12 @@
 
 ## Unreleased
 
-- **Updates from GitHub**: when Natrux opens it checks GitHub for a new version and offers to
-  update (git pull) and restart. Settings → About → *Check now* / *Update now*, and a switch to
+- **Settings reorganised**: a menu on the left (General, Keys, Discord, Appearance, Detection,
+  Background, Log, About) with short pages, instead of tabs with everything piled up in General.
+  The automatic things (rejoin, focused hotkeys, update check) are together at the top of General.
+- **Updates from GitHub**: when Natrux opens, then every 5 minutes, it checks GitHub for a new
+  version and offers to update (git pull) and restart; a yellow *Update* button stays at the top
+  until it's done. Settings → About → *Check now* / *Update now*, and a switch to
   turn the check off. Settings, paths and logs are kept.
 - **Discord pings**: with your Discord user ID (Settings → General → Discord), the webhook mentions
   you when the macro has to reset your character unexpectedly (walk back missed the hive, cannon

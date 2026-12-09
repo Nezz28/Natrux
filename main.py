@@ -309,7 +309,7 @@ class App:
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
         ("beesmas", "Beesmas", "Beesmas collectibles — coming soon"),
         ("paths", "Paths", "Built-in Natro paths and custom paths"),
-        ("settings", "Settings", "General, detection, background mode, log and about"),
+        ("settings", "Settings", "Keys, Discord, look, detection, background mode, log and updates"),
     ]
 
     def __init__(self, root):
@@ -342,8 +342,7 @@ class App:
         self.refresh_paths()
         self.root.after(100, self._poll)
         self.root.after(1500, self._startup_checks)
-        if self.cfg.get("update_check", True):
-            self.root.after(2500, lambda: self.check_updates(quiet=True))
+        self.root.after(2500, self._update_watch)
         self.root.after(1000, self._preview_tick)
         self.root.after(300, self._start_stream)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -454,6 +453,10 @@ class App:
         right.pack(side="right")
         pill = ctk.CTkFrame(right, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
         pill.pack(side="left", padx=(0, 8))
+        self._state_pill = pill
+        self.btn_update = ctk.CTkButton(right, text="Update available", command=self.update_now, width=92,
+                                        height=42, corner_radius=21, font=font(13, True), fg_color=HONEY,
+                                        hover_color=HONEY_HOVER, text_color=ON_HONEY)
         self.state_dot = ctk.CTkLabel(pill, text="●", font=font(12), text_color=MUTED, width=14)
         self.state_dot.pack(side="left", padx=(14, 4), pady=9)
         self.state_text = label(pill, "Ready", 13, MUTED, anchor="w")
@@ -1436,6 +1439,42 @@ class App:
 
     # ---------------- page Réglages ----------------
     def _settings_general(self, page):
+        auto = Card(page, "Automation", "What Natrux does on its own.")
+        auto.pack(fill="x", padx=12, pady=6)
+        for key, text in [
+            ("auto_rejoin", "Rejoin the private server when Roblox disconnects, kicks you (AFK) or crashes"),
+            ("hotkeys_focus_only", "Start / pause / stop keys (F1, F2, F3) only when the Natrux window is focused"),
+            ("update_check", "Look for Natrux updates on GitHub (when it opens, then every 5 min)"),
+        ]:
+            self.switch(auto.body, self.cfg, key, text).pack(anchor="w", pady=4)
+
+        game = Card(page, "Timing", "Waits around resets, converting and starting.")
+        game.pack(fill="x", padx=12, pady=6)
+        rows = [
+            ("Respawn delay", "seconds to wait after a reset", "respawn_delay", 2, 30, 0.5, float),
+            ("Max convert time", "seconds (Natro: 300)", "convert_max_s", 10, 900, 5, int),
+            ("Wait after converting", "seconds", "convert_extra_s", 0, 60, 1, int),
+            ("Start delay", "seconds to switch to Roblox", "start_delay_s", 0, 30, 1, int),
+        ]
+        game.body.grid_columnconfigure(0, weight=1)
+        for r, (title, sub, key, lo, hi, step, cast) in enumerate(rows):
+            t = ctk.CTkFrame(game.body, fg_color="transparent")
+            t.grid(row=r, column=0, sticky="w", pady=5)
+            label(t, title, 13, TEXT, True).pack(anchor="w")
+            label(t, sub, 11).pack(anchor="w")
+            self.stepper(game.body, self.cfg, key, lo, hi, step, cast).grid(row=r, column=1, sticky="e")
+
+        io = Card(page, "Backup", (
+            "Save all your macro settings to a file (backup, or to share your setup), or load them back. "
+            "Your Discord webhook and private server link are only included if you say so."))
+        io.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(io.body, fg_color="transparent")
+        row.pack(fill="x")
+        small_button(row, "Export settings…", self.export_settings, primary=True, width=150).pack(side="left")
+        small_button(row, "Import settings…", self.import_settings, width=150).pack(side="left", padx=8)
+
+
+    def _settings_look(self, page):
         look = Card(page, "Theme", "How Natrux looks. Natrux restarts to apply it.")
         look.pack(fill="x", padx=12, pady=6)
         row = ctk.CTkFrame(look.body, fg_color="transparent")
@@ -1474,28 +1513,10 @@ class App:
                      ).pack(side="left", padx=(0, 8))
         label(prow, "Restart Natrux after adding pictures.", 11).pack(side="left", padx=8)
 
-        top = ctk.CTkFrame(page, fg_color="transparent")
-        top.pack(fill="x", padx=6)
-        top.grid_columnconfigure((0, 1), weight=1, uniform="r")
 
-        game = Card(top, "Game")
-        game.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
-        rows = [
-            ("Respawn delay", "seconds to wait after a reset", "respawn_delay", 2, 30, 0.5, float),
-            ("Max convert time", "seconds (Natro: 300)", "convert_max_s", 10, 900, 5, int),
-            ("Wait after converting", "seconds", "convert_extra_s", 0, 60, 1, int),
-            ("Start delay", "seconds to switch to Roblox", "start_delay_s", 0, 30, 1, int),
-        ]
-        game.body.grid_columnconfigure(0, weight=1)
-        for r, (title, sub, key, lo, hi, step, cast) in enumerate(rows):
-            t = ctk.CTkFrame(game.body, fg_color="transparent")
-            t.grid(row=r, column=0, sticky="w", pady=5)
-            label(t, title, 13, TEXT, True).pack(anchor="w")
-            label(t, sub, 11).pack(anchor="w")
-            self.stepper(game.body, self.cfg, key, lo, hi, step, cast).grid(row=r, column=1, sticky="e")
-
-        disc = Card(top, "Discord")
-        disc.grid(row=0, column=1, sticky="nsew", padx=6, pady=6)
+    def _settings_discord(self, page):
+        disc = Card(page, "Discord", "Messages in a Discord channel of yours, through a webhook.")
+        disc.pack(fill="x", padx=12, pady=6)
         label(disc.body, "Webhook (optional)", 13, TEXT, True).pack(anchor="w")
         label(disc.body, "Status messages: start, each cycle, stop", 11).pack(anchor="w")
         entry = ctk.CTkEntry(disc.body, height=34, corner_radius=R_CTRL, fg_color=CARD_2,
@@ -1513,7 +1534,7 @@ class App:
         label(disc.body, "Your Discord user ID (to be pinged)", 13, TEXT, True).pack(anchor="w", pady=(12, 0))
         label(disc.body, "Pings you on an unplanned reset, a disconnect or an AFK kick. Discord → "
               "Settings → Advanced → Developer Mode, then right-click your name → Copy User ID.",
-              11, wraplength=420, justify="left").pack(anchor="w")
+              11, wraplength=640, justify="left").pack(anchor="w")
         uid = ctk.CTkEntry(disc.body, height=34, corner_radius=R_CTRL, fg_color=CARD_2,
                            border_color=BORDER, text_color=TEXT, placeholder_text="123456789012345678")
         if self.cfg.get("discord_user_id"):
@@ -1526,15 +1547,8 @@ class App:
         uid.bind("<FocusOut>", set_uid)
         uid.pack(fill="x", pady=(6, 0))
 
-        io = Card(page, "Import / export settings", (
-            "Save all your macro settings to a file (backup, or to share your setup), or load them back. "
-            "Your Discord webhook and private server link are only included if you say so."))
-        io.pack(fill="x", padx=12, pady=6)
-        row = ctk.CTkFrame(io.body, fg_color="transparent")
-        row.pack(fill="x")
-        small_button(row, "Export settings…", self.export_settings, primary=True, width=150).pack(side="left")
-        small_button(row, "Import settings…", self.import_settings, width=150).pack(side="left", padx=8)
 
+    def _settings_keys(self, page):
         keys = Card(page, "Game keys", (
             "If your character goes the wrong way, click “Detect”, then press the "
             "key you actually use in Roblox."))
@@ -1557,12 +1571,6 @@ class App:
                           border_color=BORDER, command=lambda a=action: self.detect_key(a)).pack(side="right")
         small_button(keys.body, "Test movement (F8)", self.arm_move_test, primary=True,
                      width=230).grid(row=99, column=0, columnspan=2, sticky="w", padx=4, pady=(12, 0))
-        self.switch(keys.body, self.cfg, "auto_rejoin",
-                    "Rejoin the private server when Roblox disconnects or crashes").grid(
-            row=101, column=0, columnspan=4, sticky="w", padx=4, pady=(8, 0))
-        self.switch(keys.body, self.cfg, "hotkeys_focus_only",
-                    "Start / pause / stop keys (F1, F2, F3) only when the Natrux window is focused").grid(
-            row=100, column=0, columnspan=4, sticky="w", padx=4, pady=(12, 0))
 
     def reshare_screen(self):
         """Redemande le partage d'écran PipeWire (pour choisir un autre écran)."""
@@ -1719,41 +1727,71 @@ class App:
         self.bg_info.pack(side="left", padx=12)
 
 
+    SETTINGS_SECTIONS = [
+        ("General", "Timing, automation, backup"),
+        ("Keys", "Game keys and test"),
+        ("Discord", "Webhook and pings"),
+        ("Appearance", "Theme and pictures"),
+        ("Detection", "Screen capture"),
+        ("Background", "Game screen, auto-start"),
+        ("Log", "What the macro did"),
+        ("About", "Updates, credits"),
+    ]
+
     def _page_settings(self, page):
-        tv = ctk.CTkTabview(page, fg_color=BG, corner_radius=0, anchor="w",
-                            segmented_button_fg_color=CARD_2, segmented_button_selected_color=SEL,
-                            segmented_button_selected_hover_color=SEL_HOVER,
-                            segmented_button_unselected_color=CARD_2,
-                            segmented_button_unselected_hover_color=BORDER_2, text_color=MUTED)
-        tv.pack(fill="both", expand=True)
-        try:
-            tv._segmented_button.configure(font=font(13, True), height=34, corner_radius=17, border_width=3)
-        except (AttributeError, ValueError):
-            pass
-        self.settings_tabs = tv
-        for name, build in [("General", self._settings_general), ("Detection", self._settings_detection),
-                            ("Background", self._settings_background), ("Log", self._page_log),
-                            ("About", self._page_about)]:
-            tab = tv.add(name)
-            if name == "Log":
-                frame = ctk.CTkFrame(tab, fg_color="transparent")
-            else:
-                frame = self.scroll_frame(tab)
-            frame.pack(fill="both", expand=True)
-            build(frame)
-        tv.set("General")
-        sb = tv._segmented_button
-        self._tabs_restyle = style_seg(sb)
-        orig = sb._command
-        sb.configure(command=lambda v: (orig(v), self._tabs_restyle()))
+        """Réglages : un menu à gauche (une ligne par rubrique) et la rubrique à droite. Chaque
+        rubrique est courte, pour ne plus rien cacher tout en bas d'une longue page."""
+        builders = {"General": self._settings_general, "Keys": self._settings_keys,
+                    "Discord": self._settings_discord, "Appearance": self._settings_look,
+                    "Detection": self._settings_detection, "Background": self._settings_background,
+                    "Log": self._page_log, "About": self._page_about}
+        wrap = ctk.CTkFrame(page, fg_color="transparent")
+        wrap.pack(fill="both", expand=True)
+        side = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER,
+                            width=210)
+        side.pack(side="left", fill="y", padx=(12, 6), pady=6)
+        side.pack_propagate(False)
+        body = ctk.CTkFrame(wrap, fg_color="transparent")
+        body.pack(side="left", fill="both", expand=True)
+        self._settings_frames, self._settings_btns = {}, {}
+        for name, sub in self.SETTINGS_SECTIONS:
+            b = ctk.CTkButton(side, text=name, anchor="w", height=40, corner_radius=12,
+                              font=font(14, True), fg_color="transparent", hover_color=CARD_2,
+                              text_color=TEXT, command=lambda n=name: self.settings_tabs.set(n))
+            b.pack(fill="x", padx=8, pady=(10 if name == "General" else 2, 0))
+            self._settings_btns[name] = b
+            frame = (ctk.CTkFrame(body, fg_color="transparent") if name == "Log"
+                     else self.scroll_frame(body))
+            builders[name](frame)
+            self._settings_frames[name] = frame
+        app = self
+
+        class Nav:                               # garde l'ancienne interface (get / set)
+            current = None
+
+            def get(self):
+                return self.current
+
+            def set(self, name):
+                if name not in app._settings_frames:
+                    return
+                for n, f in app._settings_frames.items():
+                    if n != name:
+                        f.pack_forget()
+                    app._settings_btns[n].configure(
+                        fg_color=SEL if n == name else "transparent",
+                        text_color=ON_SEL if n == name else TEXT,
+                        hover_color=SEL_HOVER if n == name else CARD_2)
+                app._settings_frames[name].pack(fill="both", expand=True)
+                self.current = name
+                app.root.after_idle(lambda: app._repaint_page("settings") if hasattr(app, "_repaint_page") else None)
+        self.settings_tabs = Nav()
+        self._tabs_restyle = lambda: None
+        self.settings_tabs.set("General")
 
     def open_settings(self, tab):
         self.show_page("settings")
         self.settings_tabs.set(tab)
-        # CTkTabview masque les autres onglets 100 ms après un changement : si deux changements
-        # se suivent de près, il peut masquer le bon. On ré-affiche l'onglet voulu juste après.
-        self._tabs_restyle()
-        self.root.after(160, lambda: (self.settings_tabs.set(tab), self._tabs_restyle()))
 
     def detect_key(self, action):
         self.log(f"Press the key you use in the game for “{C.KEY_LABELS[action]}”…")
@@ -1807,7 +1845,6 @@ class App:
         row.pack(fill="x")
         small_button(row, "Check now", lambda: self.check_updates(quiet=False), width=120).pack(side="left")
         small_button(row, "Update now", self.update_now, primary=True, width=120).pack(side="left", padx=8)
-        self.switch(row, self.cfg, "update_check", "Check for updates when Natrux opens").pack(side="left", padx=12)
 
         credits = Card(page, "Credits")
         credits.pack(fill="x", padx=12, pady=6)
@@ -1847,20 +1884,35 @@ class App:
                     raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1:] or ["git fetch failed"])
                 n = int(self._git("rev-list", "--count", "HEAD..@{u}").stdout.strip() or 0)
                 log = self._git("log", "--format=• %s", "-n", "8", "HEAD..@{u}").stdout.strip()
+                head = self._git("rev-parse", "@{u}").stdout.strip()
             except Exception as exc:  # noqa: BLE001
                 if not quiet:
                     self.log(f"[!] Couldn't check for updates: {exc}")
                 return
             if n:
-                self.q.put(("call", lambda: self._offer_update(n, log)))
+                self.q.put(("call", lambda: self._offer_update(n, log, head, quiet)))
             elif not quiet:
                 self.log("Natrux is up to date.")
         threading.Thread(target=worker, daemon=True).start()
 
-    def _offer_update(self, n, changes):
+    def _update_watch(self):
+        """Natrux ouvert : on revérifie GitHub toutes les 5 minutes, pour proposer la mise à jour
+        dès qu'une nouvelle version est poussée."""
+        if self.cfg.get("update_check", True):
+            self.check_updates(quiet=True)
+        self.root.after(5 * 60 * 1000, self._update_watch)
+
+    def _offer_update(self, n, changes, head="", quiet=False):
+        # le bouton jaune en haut reste visible tant que la mise à jour n'est pas faite
+        self.btn_update.configure(text="Update")
+        if not self.btn_update.winfo_ismapped():
+            self.btn_update.pack(side="left", padx=(0, 8), before=self._state_pill)
+        if quiet and head and head == getattr(self, "_offered_head", None):
+            return                               # déjà proposée : pas de fenêtre à chaque vérification
+        self._offered_head = head
         self.log(f"Update available on GitHub: {n} new change{'s' if n > 1 else ''}.")
         if self.engine and self.engine.is_alive():
-            self.log("Stop the macro, then Settings → About → Update now.")
+            self.log("The yellow “Update” button at the top updates Natrux once the macro is stopped.")
             return
         if messagebox.askyesno(APP_TITLE, f"A new version of Natrux is on GitHub "
                                f"({n} change{'s' if n > 1 else ''}):\n\n{changes}\n\n"
