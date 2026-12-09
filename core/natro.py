@@ -214,7 +214,7 @@ class NatroCtx:
         self._e.wait(max(float(ms), 0) / 1000)
 
     def walk(self, tiles, haste_cap=0):
-        self._e.walk_time(tiles)
+        self._e.walk_time(tiles, haste_cap)
 
     def nm_walk(self, tiles, k1, k2=0):
         codes = [key_code(k1, self._v)] + ([key_code(k2, self._v)] if k2 else [])
@@ -227,7 +227,11 @@ class NatroCtx:
                 self._e.kb.up(c)
 
     def send(self, text, event=False):
-        self._e.send_ahk(str(text), self._keydelay if event else self._e.input_delay, self._v)
+        # Chez Natro, Send passe en mode « Event » (le script principal a un hook clavier) : le
+        # délai de SetKeyDelay compte donc aussi pour Send, pas seulement pour SendEvent. Sans ça,
+        # les « SetKeyDelay 150+… » des trajets (ex. les 4 rotations avant le canon depuis
+        # Pine Tree) partaient à 10 ms d'écart et Roblox en ratait : mauvaise direction.
+        self._e.send_ahk(str(text), self._keydelay, self._v)
 
     def send_event(self, text):
         self.send(text, event=True)

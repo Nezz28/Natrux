@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+- **Detailed log** (Settings → Log, on by default): every step is written down — each path and
+  how long it took, every walk of a path, camera turns, each pattern pass with the bag, drift
+  compensation (where the sprinkler was, which way, whether it got back), bag every 10 % and every
+  speed buff change.
+- **Speed buffs handled while walking** (like Natro's *NewWalk*): haste (and its stacks),
+  coconut haste, haste+, bear morph, oil and super smoothie are read on screen during every walk,
+  so patterns no longer carry you out of the field and return paths no longer overshoot (e.g. into
+  the shop next to Pine Tree). The log says when speed buffs are seen. Hive → Movement →
+  *Adjust for speed buffs* to turn it off.
+- Fixed: camera turns were sent 10 ms apart, and Roblox under Sober drops a turn when they come
+  that fast. The camera ended up 45° off: patterns left the field and the walk back to the hive
+  went the wrong way (Pine Tree → Rose field), so the macro reset and lost the bag. Camera turns
+  are now 150 ms apart, and Natro's `SetKeyDelay` in paths is honoured for every key, as in Natro.
+- Speed buffs: the bear morph is now recognised under Sober (colours differ a little from
+  Windows). Haste is now recognised from the real Sober icon (light grey with the running man, stacks
+  read in the corner): Natro's search mistook the “?” button, the grey “E” box and white text for
+  haste under Sober, so every move was cut short.
+- **Debug recordings**: the start of each gathering is saved as `settings/debug_gather_start.gif`,
+  and the last walk back as `settings/debug_walkback.gif` (2 images/s), to see
+  exactly where it goes wrong.
+- Fixed: the bag can hold more inside a field (gear, field boosts) than outside. After drifting
+  out of the field the pollen went over the normal capacity, the bag looked full and the macro
+  left early. Now, when the bag looks full, it first goes back to the sprinkler and reads the bag
+  again; it keeps gathering if the bag isn't really full.
+- Fixed: time spent reading the screen (bag, hotbar) while a key was held wasn't counted, so every
+  move went a bit further than planned.
+- **Smooth live view**: the Gather live tile and the game view in Settings → Log now show the game at up to 60 images per second
+  (Settings → Background → *Live view speed*: 10, 20, 30 or 60; 30 by default).
+- **Pop-out live view**: *Pop out* on the Gather live tile (or *Open live view* in
+  Settings → Background) opens the game view in its own resizable window. You can't click in it,
+  so it never freezes the mouse. Switch *Open the live view in its own window* to open it
+  automatically when the game runs without its window.
+- Fixed: the live game view stayed blank on the Gather tile (the picture was drawn behind the
+  tile's background). It now has rounded corners too.
+- Fixed: black bands and cut tiles after switching page, scrolling or resizing on Wayland.
+
 ## v1.2 — new look
 
 - **Ultra modern interface**: menus in a bar at the top, rounded tiles, white pill for the

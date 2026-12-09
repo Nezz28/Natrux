@@ -63,6 +63,8 @@ def _defaults():
         "move_method": "Cannon",
         "sprinkler_type": "Supreme",
         "move_speed": 28.0,
+        "speed_correction": True,
+        "detailed_log": True,          # journal détaillé : chaque étape (Settings → Log)      # relire les buffs de vitesse pendant la marche (NewWalk de Natro)
         "key_delay": 20,
         "convert_balloon": "Gather",
         "convert_mins": 30,
@@ -90,6 +92,8 @@ def _defaults():
         "bg_resolution": "1280x720",
         "bg_visible": True,
         "bg_join": True,
+        "bg_viewer": True,
+        "viewer_fps": 30,              # images/s de la vue en direct (tuile Gather et fenêtre)             # fenêtre « vue du jeu » quand le jeu tourne sans fenêtre
         "autolaunch": "Background",     # F1 sans Roblox ouvert : Background / Window / Off
         "private_server": "",           # lien de serveur privé (facultatif)
         # --- spécifique Linux / Sober ---

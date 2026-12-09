@@ -6,7 +6,7 @@ import threading
 import time
 
 from . import config as C
-from . import natro, report, webhook
+from . import movespeed, natro, report, webhook
 from .inputs import BTN_LEFT, code_of
 from .bosses import BossManager
 from .quests import QuestManager
@@ -26,7 +26,8 @@ class CannonFailed(Exception):
     """Le bouton du canon reste introuvable : on passe à pied au lieu d'arrêter la macro."""
 
 
-MIN_HOLD = 0.04          # durée minimale d'appui sur une touche (s)
+MIN_HOLD = 0.04            # durée minimale d'appui sur une touche (s)
+CAMERA_GAP = 0.15          # s entre deux rotations de caméra (Natro : SetKeyDelay 150 dans ses trajets)
 SEND_RE = re.compile(r"\{([^}]+)\}|([\^!+#]?)([^{}])")
 
 
@@ -46,7 +47,8 @@ class Engine(threading.Thread):
         self._stop_ev = threading.Event()
         self._run_ev = threading.Event()
         self._run_ev.set()
-        self.clock = 0.0
+        self._t0 = time.monotonic()
+        self._paused_total = 0.0
         self.bag = None
         self.meter = BagMeter(cfg["bag"])
         self.hotbar_last = {}
@@ -67,6 +69,8 @@ class Engine(threading.Thread):
         self.stats = report.Stats()
         self.wait_for_game = wait_for_game
         self._down_at = {}
+        self._speed_note = (None, 0.0)          # derniers buffs de vitesse signalés dans le journal
+        self._buffs_saved = False
 
     # =============================================================== contrôle
     def stop(self):
@@ -81,6 +85,13 @@ class Engine(threading.Thread):
             self._run_ev.set()
 
     @property
+    def clock(self):
+        """Temps réel écoulé depuis le départ, pauses exclues. (Avant, seul le temps passé à
+        dormir comptait : pendant la lecture de l'écran les touches restaient appuyées sans que
+        ce temps soit compté, et le joueur allait plus loin que prévu.)"""
+        return time.monotonic() - self._t0 - self._paused_total
+
+    @property
     def paused(self):
         return not self._run_ev.is_set()
 
@@ -92,8 +103,10 @@ class Engine(threading.Thread):
             self.kb.release_all()
             self.status("Paused (F2 to resume)")
             self.log("Paused.")
+            p0 = time.monotonic()
             while not self._run_ev.wait(0.2):
                 pass
+            self._paused_total += time.monotonic() - p0
             if self._stop_ev.is_set():
                 raise StopMacro()
             for c in held:
@@ -105,18 +118,17 @@ class Engine(threading.Thread):
         target = self.clock + max(seconds, 0.0)
         while True:
             self.check()
-            if self.gather_check and self.clock - self._last_check >= 0.25:
+            # la vérification (sac, hotbar) prend du temps, touches appuyées : pas juste avant la fin
+            if (self.gather_check and self.clock - self._last_check >= 0.25
+                    and target - self.clock > 0.15):
                 self._last_check = self.clock
                 reason = self.gather_check()
                 if reason:
                     raise GatherInterrupt(reason)
             remaining = target - self.clock
             if remaining <= 1e-4:
-                self.clock = max(self.clock, target)
                 return
-            t0 = time.monotonic()
             time.sleep(min(0.01, remaining))
-            self.clock += max(time.monotonic() - t0, 1e-5)
 
     # =============================================================== outil (clic)
     def start_autoclick(self):
@@ -279,9 +291,14 @@ class Engine(threading.Thread):
                         self.wait(MIN_HOLD - held)
                     self.kb.up(code)
                 else:
+                    # Sous Sober, deux rotations de caméra trop rapprochées : la 2e est perdue
+                    cam = code in self.camera_codes()
+                    g = max(gap, CAMERA_GAP) if cam else gap
+                    if cam:
+                        self.dlog(f"Camera: {name} ×{int(arg) if arg.isdigit() else 1}")
                     for _ in range(int(arg) if arg.isdigit() else 1):
                         self.kb.tap(code, MIN_HOLD)
-                        self.wait(gap)
+                        self.wait(g)
             else:
                 ch = m.group(3)
                 if ch.strip():
@@ -291,6 +308,62 @@ class Engine(threading.Thread):
                     except KeyError:
                         pass
 
+    # --------------------------------------------------------------- enregistrement de débogage
+    def record_start(self, name, seconds=90):
+        """Enregistre l'écran du jeu (2 images/s, en petit) dans settings/debug_<name>.gif, pour
+        voir après coup où un trajet ou un motif est parti de travers."""
+        self.record_stop()
+        stop = threading.Event()
+        frames = []
+
+        def worker():
+            end = time.monotonic() + seconds
+            while not stop.is_set() and time.monotonic() < end:
+                try:
+                    img = self.screen.grab()
+                    if img is not None:
+                        frames.append(img.convert("RGB").resize((480, 270)))
+                except Exception:  # noqa: BLE001
+                    pass
+                stop.wait(0.5)
+        th = threading.Thread(target=worker, daemon=True)
+        self._rec = (name, stop, frames, th)
+        th.start()
+
+    def record_stop(self, keep=True):
+        rec = getattr(self, "_rec", None)
+        self._rec = None
+        if not rec:
+            return None
+        name, stop, frames, th = rec
+        stop.set()
+        th.join(1)
+        if not keep or not frames:
+            return None
+        path = C.os.path.join(C.SETTINGS_DIR, f"debug_{name}.gif")
+        try:
+            frames = list(frames)
+            frames[0].save(path, save_all=True, append_images=frames[1:], duration=500, loop=0,
+                           optimize=False)
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"[!] Could not save settings/debug_{name}.gif: {type(exc).__name__}: {exc}")
+            return None
+        return path
+
+    def dlog(self, msg):
+        """Journal détaillé (Settings → Log → Detailed log) : chaque étape, pour comprendre."""
+        if self.cfg.get("detailed_log", True):
+            self.log("· " + msg)
+
+    def camera_codes(self):
+        codes = set()
+        for a in ("rot_left", "rot_right", "rot_up", "rot_down"):
+            try:
+                codes.add(self.key(a))
+            except Exception:  # noqa: BLE001
+                pass
+        return codes
+
     def send_keys(self, text, delay_ms=None):
         self.send_ahk(text, self.input_delay if delay_ms is None else delay_ms)
 
@@ -299,13 +372,91 @@ class Engine(threading.Thread):
         return self.cfg["keys"][action]
 
     # =============================================================== déplacements
-    def walk_time(self, tiles):
-        """Walk() de Natro : 1 tuile = 4 studs, vitesse = vitesse du jeu (studs/s)."""
-        speed = max(float(self.cfg["move_speed"]), 1.0)
-        self.wait(max(4 * float(tiles) - 0.125, 0) / speed)
+    def walk_time(self, tiles, haste_cap=0):
+        """Walk() de Natro : 1 tuile = 4 studs. Comme le « NewWalk » de Natro, la vitesse est relue
+        pendant la marche (haste, coconut haste, haste+, ours, oil, smoothie) : avec des buffs on
+        va plus vite, donc on marche moins longtemps, sinon on sort du champ ou on rate le trajet."""
+        base = max(float(self.cfg["move_speed"]), 1.0)
+        target = 4 * float(tiles)
+        if not self.speed_correction():
+            self.wait(max(target - 0.125, 0) / base)
+            return
+        dist = 0.125
+        v, t = self.current_speed(haste_cap), self.clock
+        while dist < target:
+            left = (target - dist) / v
+            if left <= 0.07:                    # dernier bout : sans relire l'écran
+                self.wait(left)
+                return
+            self.wait(0.05)
+            v2 = self.current_speed(haste_cap)
+            t2 = self.clock
+            dist += (v + v2) / 2 * (t2 - t)
+            v, t = v2, t2
+
+    def speed_correction(self):
+        if not self.cfg.get("speed_correction", True) or not self.vision.available():
+            return False
+        # capture trop lente (capture d'écran classique) : la correction ferait plus de mal que de bien
+        return getattr(self.vision, "last_grab_s", 0) < 0.12
+
+    def current_speed(self, haste_cap=0):
+        base = max(float(self.cfg["move_speed"]), 1.0)
+        try:
+            f = self.frame()
+        except Exception:  # noqa: BLE001
+            f = None
+        if f is None:
+            return base
+        top = self.vision.oy(f) + movespeed.AREA_TOP
+        area = f[top:top + movespeed.AREA_H]
+        if area.shape[0] < movespeed.AREA_H:
+            return base
+        b = movespeed.buffs(area)
+        # Le cadre gris clair « E … » (boutique, distributeur) ressemble à l'icône de haste :
+        # tant qu'il est affiché, on garde la haste lue juste avant.
+        try:
+            prompt = self.vision.e_prompt(f)
+        except Exception:  # noqa: BLE001
+            prompt = False
+        if prompt:
+            prev = getattr(self, "_last_buffs", None)
+            b = ((prev[0], prev[1]) if prev else (0, False)) + tuple(b[2:])
+        self._last_buffs = b
+        v = movespeed.speed(base, b, haste_cap)
+        self._note_speed(b, v, area)
+        return v
+
+    def _note_speed(self, b, v, area):
+        """Dit dans le journal quand les buffs de vitesse changent (au plus toutes les 5 s),
+        et garde une image de la bande lue (settings/debug_buffs.png) pour vérifier."""
+        what = movespeed.describe(b)
+        last, at = self._speed_note
+        # le journal suit à quelques secondes près (la vitesse, elle, est relue toutes les 50 ms ;
+        # sans délai les piles de haste qui montent rempliraient le journal)
+        wait_s = 0 if self.cfg.get("detailed_log", True) else 5
+        if what != last and (self.clock - at > wait_s or last is None):
+            self._speed_note = (what, self.clock)
+            if what:
+                self.log(f"Speed buffs: {what} → walking at {v:.0f} instead of "
+                         f"{float(self.cfg['move_speed']):g}.")
+            elif last:
+                self.log("Speed buffs gone: normal walking speed.")
+        if (what or not self._buffs_saved) and not getattr(self, "_buffs_saved_hit", False):
+            try:
+                from PIL import Image
+                import numpy as _np
+                Image.fromarray(area.clip(0, 255).astype(_np.uint8)).save(
+                    C.os.path.join(C.SETTINGS_DIR, "debug_buffs.png"))
+                self._buffs_saved = True
+                self._buffs_saved_hit = bool(what)
+            except Exception:  # noqa: BLE001
+                pass
 
     def nm_walk(self, tiles, *actions):
         codes = [self.key(a) for a in actions]
+        if getattr(self, "_in_path", None):
+            self.dlog(f"Walk {float(tiles):g} tiles {'+'.join(actions)}")
         try:
             for c in codes:
                 self.kb.down(c)
@@ -331,6 +482,10 @@ class Engine(threading.Thread):
             self.log(f"Natro script not found: {kind}-{name}")
             return False
         ctx = natro.NatroCtx(self, self.natro_vars(extra))
+        t0 = self.clock
+        if kind != "pattern":
+            self.dlog(f"Path {kind}-{name}: start (speed {float(self.cfg['move_speed']):g})")
+        prev_path, self._in_path = getattr(self, "_in_path", None), (None if kind == "pattern" else name)
         try:
             try:
                 fn(ctx)
@@ -341,10 +496,13 @@ class Engine(threading.Thread):
                 self.reset_character(convert=False)
                 fn(natro.NatroCtx(self, self.natro_vars(extra)))
         finally:
+            self._in_path = prev_path
             for a in ("forward", "back", "left", "right", "jump", "interact", "shift"):
                 c = self.key(a)
                 if c in self.kb.held:
                     self.kb.up(c)
+        if kind != "pattern":
+            self.dlog(f"Path {kind}-{name}: done in {self.clock - t0:.1f} s")
         return True
 
     def play_path(self, name):
@@ -683,6 +841,10 @@ class Engine(threading.Thread):
                             from PIL import Image
                             pct = self.meter.percent(Image.fromarray(f.astype("uint8")))
                 if pct is not None:
+                    last = getattr(self, "_bag_logged", None)
+                    if last is None or abs(pct - last) >= 10:
+                        self._bag_logged = pct
+                        self.dlog(f"Bag {pct} %")
                     self.bag = (pct, time.time())
             self._stop_ev.wait(interval)
 
@@ -720,6 +882,7 @@ class Engine(threading.Thread):
         self.set_phase(f"Gathering: {field}")
         self.log(f"Gathering at {field} — {slot['pattern']} {slot['size']} x{slot['width']}, "
                  f"sprinkler {slot['sprinkler_loc']} {slot['sprinkler_dist']}.")
+        self.record_start("gather_start", 25)      # pose de l'arroseur, caméra, début du motif
         self.set_sprinkler(field, slot["sprinkler_loc"], int(slot["sprinkler_dist"]))
         rot_dir, rot_n = slot.get("rotate_dir", "None"), int(slot.get("rotate_times", 1))
         if rot_dir != "None":
@@ -766,33 +929,69 @@ class Engine(threading.Thread):
                  and self.cfg.get("sprinkler_type") == "Supreme" and slot["pattern"] != "Stationary")
         if slot.get("drift_comp") and self.cfg.get("sprinkler_type") != "Supreme":
             self.warn_once("drift", "Drift compensation needs the Supreme Saturator (Hive → Sprinkler).")
-        try:
-            while self.clock - start < limit:
-                if tool == "Hold":
-                    self.kb.down(BTN_LEFT)
-                elif tool == "Click":
-                    self.start_autoclick()
-                self.gather_check = None if no_interrupt else check
-                try:
-                    self.run_script("pattern", slot["pattern"], extra)
-                    if drift:
-                        self.drift_compensation()
-                finally:
-                    self.gather_check = None
-                    self.stop_autoclick()
-                    self.kb.up(BTN_LEFT)
-                r = check()
-                if r:
-                    reason = r
+        recenter = (self.vision.available() and self.cfg.get("sprinkler_type") == "Supreme")
+        passes = 0
+        false_full = 0
+
+        def really_full(r):
+            """Sac « plein » : la capacité du sac peut être plus grande dans le champ (objets,
+            boosts de champ). Sorti du champ, le pollen dépasse la capacité normale et le sac
+            paraît plein alors qu'il ne l'est pas. On revient d'abord sur l'arroseur et on relit."""
+            nonlocal false_full
+            if not (r and r.startswith("Bag") and recenter) or false_full >= 5:
+                return True
+            self.drift_compensation()
+            t = time.time() + 0.3                  # une lecture du sac faite après le retour
+            for _ in range(30):
+                self.wait(0.1)
+                if self.bag and self.bag[1] > t:
                     break
-        except GatherInterrupt as gi:
-            reason = str(gi)
-        finally:
-            self.stop_autoclick()
-            self.kb.up(BTN_LEFT)
-            self.gather_check = None
+            pct = self.bag[0] if self.bag and self.bag[1] > t else None
+            if pct is not None and pct < pack - 2:
+                false_full += 1
+                self.log(f"Bag looked full outside the field: back on the sprinkler, bag at {pct} %, "
+                         "gathering on.")
+                return False
+            return True
+
+        while True:
+            try:
+                while self.clock - start < limit:
+                    if tool == "Hold":
+                        self.kb.down(BTN_LEFT)
+                    elif tool == "Click":
+                        self.start_autoclick()
+                    self.gather_check = None if no_interrupt else check
+                    try:
+                        passes += 1
+                        self.run_script("pattern", slot["pattern"], extra)
+                        bag = self.bag_percent()
+                        self.dlog(f"Pattern pass {passes} done — bag "
+                                  f"{'?' if bag is None else f'{bag} %'}, {self.clock - start:.0f} s in the field")
+                        if drift:
+                            self.drift_compensation()
+                    finally:
+                        self.gather_check = None
+                        self.stop_autoclick()
+                        self.kb.up(BTN_LEFT)
+                    r = check()
+                    if r:
+                        reason = r
+                        break
+            except GatherInterrupt as gi:
+                reason = str(gi)
+            finally:
+                self.stop_autoclick()
+                self.kb.up(BTN_LEFT)
+                self.gather_check = None
+            self.kb.release_all()
+            if self.clock - start < limit and not really_full(reason):
+                reason = "Time's up"
+                continue
+            break
         self.kb.release_all()
         self.log(f"Gathering finished ({reason}).")
+        self.record_start("walkback", 120)         # fin du motif + retour à la ruche
         self.set_shift_lock(False)
         if rot_dir != "None":
             self.send_keys(f"{{{self.k('rot_right' if rot_dir == 'Left' else 'rot_left')} {rot_n}}}")
@@ -805,8 +1004,12 @@ class Engine(threading.Thread):
                 self.drift_compensation()
             self.set_phase("Returning to hive")
             if self.run_script("wf", natro.path_id(field)):
-                self.find_hive_slot()
+                found = self.find_hive_slot()
+                path = self.record_stop()          # le dernier retour est toujours gardé
+                if not found and path:
+                    self.log("(the walk back is recorded: settings/debug_walkback.gif)")
                 return
+        self.record_stop(keep=False)
         self.reset_character(convert=True)
 
     def drift_compensation(self):
@@ -820,9 +1023,11 @@ class Engine(threading.Thread):
         left, right, up, down = W / 2.14, W / 1.88, H / 2.14, H / 1.88
         pos = self.vision.locate_sprinkler(f)
         if pos is None:
+            self.dlog("Drift: sprinkler not seen on screen, can't recenter")
             return
         x, y = pos
         if left <= x <= right and up <= y <= down:
+            self.dlog("Drift: centred on the sprinkler")
             return
         held = {}
         if x < left:
@@ -833,6 +1038,8 @@ class Engine(threading.Thread):
             held["v"] = "forward"
         elif y > down:
             held["v"] = "back"
+        self.dlog(f"Drift: sprinkler at {x * 100 // W} %, {y * 100 // H} % of the screen → "
+                  f"walking {'+'.join(held.values())}")
         for a in held.values():
             self.kb.down(self.key(a))
         t0 = self.clock
@@ -857,6 +1064,7 @@ class Engine(threading.Thread):
                         if pos is not None:
                             break
                     if pos is None:
+                        self.dlog("Drift: lost the sprinkler while walking to it")
                         return
                     for a in held.values():
                         self.kb.down(self.key(a))
@@ -864,6 +1072,8 @@ class Engine(threading.Thread):
         finally:
             for a in ("left", "right", "forward", "back"):
                 self.kb.up(self.key(a))
+        self.dlog(f"Drift: {'back on' if not held else 'still off'} the sprinkler after "
+                  f"{self.clock - t0:.1f} s")
 
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
@@ -872,7 +1082,7 @@ class Engine(threading.Thread):
             if slot != 3:
                 self.nm_walk(9.2 * slot - 4, "left")
             self.convert(blind=True)
-            return
+            return True
         confirmed = False
         f = self.frame()
         if f is not None and self.vision.confirm_at_hive(f):
@@ -902,7 +1112,7 @@ class Engine(threading.Thread):
                 f = self.frame()
                 if f is not None and self.vision.confirm_at_hive(f):
                     self.convert()
-                    return
+                    return True
                 self.nm_walk(1.5, "right")
         self.log("Hive not found while walking: resetting.")
         img = getattr(self, "_arrival", None)

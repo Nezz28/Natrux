@@ -343,6 +343,7 @@ class App:
         self.root.after(100, self._poll)
         self.root.after(1500, self._startup_checks)
         self.root.after(1000, self._preview_tick)
+        self.root.after(300, self._start_stream)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
     # ---------------- utilitaires ----------------
@@ -517,12 +518,32 @@ class App:
         # défilaient pas. On gère les deux nous-mêmes (remplace les gestionnaires de CTk).
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.root.bind_all(seq, self._on_wheel)
+        self._last_size = None
+        self.root.bind("<Configure>", self._on_root_resize, add="+")
 
     def scroll_frame(self, master):
         f = ctk.CTkScrollableFrame(master, fg_color="transparent", scrollbar_button_color=CARD_2,
                                    scrollbar_button_hover_color=BORDER)
         self.scrollables.append(f)
         return f
+
+    def _on_root_resize(self, event):
+        if event.widget is not self.root:
+            return
+        size = (event.width, event.height)
+        if size != self._last_size:
+            self._last_size = size
+            self._schedule_repaint()
+
+    def _schedule_repaint(self, *_):
+        if getattr(self, "_repaint_job", None):
+            self.root.after_cancel(self._repaint_job)
+        self._repaint_job = self.root.after(120, self._repaint_now)
+
+    def _repaint_now(self):
+        self._repaint_job = None
+        if self.current_page:
+            self._repaint_page(self.current_page)
 
     def _on_wheel(self, event):
         try:
@@ -558,6 +579,7 @@ class App:
         except (tk.TclError, ValueError):
             inc = 1.0
         canvas.yview_scroll(steps * max(1, round(60 / inc)), "units")   # ~60 px par cran
+        self._schedule_repaint()
         return "break"
 
     def show_page(self, key):
@@ -570,6 +592,7 @@ class App:
         elif not self.title_row.winfo_ismapped():
             self.title_row.pack(fill="x", padx=32, pady=(22, 2), before=self.content)
         self.pages[key].pack(fill="both", expand=True)
+        self.root.after_idle(lambda: self._repaint_page(key))
         for k, b in self.nav_buttons.items():
             active = k == key
             b.configure(fg_color=SEL if active else "transparent",
@@ -586,6 +609,26 @@ class App:
             self.page_icon.pack(side="left", padx=(0, 16), before=self._titles_box)
         else:
             self.page_icon.pack_forget()
+
+    def _repaint_page(self, key):
+        """Force un redessin complet de la page affichée. Sous Wayland (XWayland), Tk ne reçoit
+        pas toujours l'ordre de repeindre quand la mise en page bouge (titre masqué sur Gather,
+        défilement, redimensionnement) : des bandes noires ou des tuiles coupées restaient à
+        l'écran. Élargir la zone d'1 px puis la remettre oblige chaque tuile à se redessiner."""
+        if self.current_page != key:
+            return
+        f = self.pages[key]
+        canvas = getattr(f, "_parent_canvas", None)
+        if canvas is None:
+            return
+        try:
+            self.root.update_idletasks()
+            w = canvas.winfo_width()
+            canvas.itemconfigure(f._create_window_id, width=w + 1)
+            self.root.update_idletasks()
+            canvas.itemconfigure(f._create_window_id, width=w)
+        except tk.TclError:
+            pass
 
     # ---------------- page Récolte ----------------
     def segmented(self, master, container, key, values, command=None, cast=str, width=None, labels=None):
@@ -646,6 +689,7 @@ class App:
         self._live_photo = None
         self._live_on = False
         tags = ctk.CTkFrame(live, fg_color="transparent")
+        self._live_overlays = [tags]
         tags.place(x=16, y=16)
         ctk.CTkLabel(tags, text="●  LIVE", font=font(11, True), text_color=TEXT, fg_color=BG, corner_radius=13,
                      height=26, width=70).pack(side="left", padx=(0, 6))
@@ -654,11 +698,13 @@ class App:
                                      height=26)
         self.live_res.pack(side="left")
         bar = ctk.CTkFrame(live, fg_color=BG, corner_radius=16, border_width=1, border_color=BORDER)
+        self._live_overlays.append(bar)
         bar.place(relx=0.5, rely=1, y=-16, anchor="s", relwidth=0.95)
         self.live_phase = label(bar, "Ready", 13, MUTED, anchor="w")
         self.live_phase.pack(side="left", padx=14, pady=10, fill="x", expand=True)
         small_button(bar, "Full log", lambda: self.open_settings("Log"), width=80, bg=CARD_2
                      ).pack(side="right", padx=8)
+        small_button(bar, "Pop out", self.open_viewer, width=80, bg=CARD_2).pack(side="right")
 
         # -- sac
         bag = tile(1, 0, 3)
@@ -877,7 +923,10 @@ class App:
         label(move.body, "Cannon = faster, needs screen detection", 11).pack(anchor="w")
         self.segmented(move.body, self.cfg, "move_method", natro.MOVE_METHODS).pack(anchor="w", pady=(6, 14))
         label(move.body, "Movement speed (Esc → stats, without boosts)", 13, TEXT, True).pack(anchor="w")
-        self.stepper(move.body, self.cfg, "move_speed", 10, 100, 0.1, float, 64).pack(anchor="w", pady=(6, 14))
+        self.stepper(move.body, self.cfg, "move_speed", 10, 100, 0.1, float, 64).pack(anchor="w", pady=(6, 8))
+        self.switch(move.body, self.cfg, "speed_correction", "Adjust for speed buffs").pack(anchor="w")
+        label(move.body, "Haste, bear morph, oil… are read on screen while walking, like Natro",
+              11).pack(anchor="w", pady=(2, 14))
         label(move.body, "Delay between keys (ms)", 13, TEXT, True).pack(anchor="w")
         self.stepper(move.body, self.cfg, "key_delay", 0, 200, 5).pack(anchor="w", pady=(6, 0))
 
@@ -1586,7 +1635,14 @@ class App:
         sws = ctk.CTkFrame(row, fg_color="transparent")
         sws.pack(side="left", pady=(18, 0))
         self.switch(sws, self.cfg, "bg_visible", "Show the game window").pack(side="left", padx=(0, 20))
-        self.switch(sws, self.cfg, "bg_join", "Join Bee Swarm automatically").pack(side="left")
+        self.switch(sws, self.cfg, "bg_join", "Join Bee Swarm automatically").pack(side="left", padx=(0, 20))
+        self.switch(sws, self.cfg, "bg_viewer", "Open the live view in its own window").pack(side="left")
+        lv = ctk.CTkFrame(bg.body, fg_color="transparent")
+        lv.pack(fill="x", pady=(12, 0))
+        label(lv, "Live view speed (images per second)", 12).pack(side="left", padx=(0, 10))
+        self.segmented(lv, self.cfg, "viewer_fps", list(self.VIEWER_FPS), cast=int).pack(side="left")
+        label(bg.body, "For the Gather live tile and the pop-out window. Lower it if the macro feels slow.",
+              11).pack(anchor="w", pady=(2, 0))
         al = ctk.CTkFrame(bg.body, fg_color="transparent")
         al.pack(fill="x", pady=(12, 0))
         label(al, "F1 when Roblox isn't open: start it", 12).pack(side="left", padx=(0, 10))
@@ -1608,6 +1664,7 @@ class App:
         btns = ctk.CTkFrame(bg.body, fg_color="transparent")
         btns.pack(fill="x", pady=(12, 0))
         small_button(btns, "Start game in background", self.bg_start, primary=True, width=200).pack(side="left")
+        small_button(btns, "Open live view", self.open_viewer, width=130).pack(side="left", padx=(8, 0))
         small_button(btns, "Stop", self.bg_stop, danger=True, width=80).pack(side="left", padx=8)
         self.bg_info = label(btns, "Off", 12)
         self.bg_info.pack(side="left", padx=12)
@@ -1668,6 +1725,10 @@ class App:
         self._preview_busy = False
         self._preview_on = False
         self._preview_errors = set()
+        opts = ctk.CTkFrame(page, fg_color="transparent")
+        opts.pack(fill="x", padx=14, pady=(2, 0))
+        self.switch(opts, self.cfg, "detailed_log", "Detailed log (every step: paths, camera, drift, "
+                    "bag, speed)").pack(side="left")
         box = ctk.CTkTextbox(page, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER,
                              text_color=TEXT, font=font(12, mono=True),
                              wrap="word")
@@ -1711,31 +1772,8 @@ class App:
 
     # ---------------- aperçu du jeu (mode arrière-plan) ----------------
     def _preview_tick(self):
-        s = background.session()
-        page = getattr(self, "current_page", None)
-        target = None
-        if s.ready and not self._preview_busy:
-            if page == "gather":
-                target = "live"
-            elif page == "settings" and self.settings_tabs.get() == "Log":
-                target = "log"
-        if target:
-            self._preview_busy = True
-            size = (max(self.live_tile.winfo_width() - 4, 64), max(self.live_tile.winfo_height() - 4, 36))
-
-            def worker():
-                img, err = None, None
-                try:
-                    img = s.capture.grab().convert("RGB")
-                    if target == "live":
-                        img = ImageOps.fit(img, size, Image.BILINEAR)
-                    else:
-                        img.thumbnail((640, 360))
-                except Exception as exc:  # noqa: BLE001
-                    err = f"{type(exc).__name__}: {exc}"
-                self.q.put(("call", lambda: self._show_preview(img, err, target)))
-            threading.Thread(target=worker, daemon=True).start()
-        elif not s.ready:
+        """Quand le jeu n'est plus là : remet les textes d'attente (les images viennent du flux)."""
+        if not background.session().ready:
             if self._preview_on:
                 self._preview_on = False
                 self.preview_img.pack_forget()
@@ -1759,19 +1797,6 @@ class App:
         if img is None or not background.session().ready:
             return
         try:
-            if target == "live":
-                photo = self._live_photo
-                if photo is None or (photo.width(), photo.height()) != img.size:
-                    self._live_photo = ImageTk.PhotoImage(img)
-                    self.live_img.configure(image=self._live_photo)
-                else:
-                    photo.paste(img)
-                if not self._live_on:
-                    self.live_placeholder.place_forget()
-                    self.live_img.place(relx=0.5, rely=0.5, anchor="center")
-                    self.live_img.lower()
-                    self._live_on = True
-                return
             photo = self._preview_photo
             if photo is None or (photo.width(), photo.height()) != img.size:
                 self._preview_photo = ImageTk.PhotoImage(img)
@@ -1819,6 +1844,144 @@ class App:
         return Screen(self.cfg["capture_backend"])
 
     # ---------------- mode arrière-plan ----------------
+    # ---------------- fenêtre « vue du jeu » (mode arrière-plan sans fenêtre) ----------------
+    VIEWER_FPS = (10, 20, 30, 60)
+
+    def open_viewer(self):
+        """Fenêtre redimensionnable qui montre le jeu en direct. On ne peut pas cliquer dedans :
+        elle ne fige rien et ne capture pas la souris. La cadence se règle en bas (10 à 60 i/s)."""
+        v = getattr(self, "viewer", None)
+        if v is not None and v.winfo_exists():
+            v.deiconify()
+            v.lift()
+            return
+        v = ctk.CTkToplevel(self.root, fg_color=BG)
+        v.title(f"{APP_TITLE} — game view")
+        v.geometry("960x600")
+        v.minsize(320, 220)
+        self.viewer = v
+        bar = ctk.CTkFrame(v, fg_color=BG)
+        bar.pack(side="bottom", fill="x", padx=10, pady=(4, 8))
+        label(bar, "Speed: Settings → Background", 12, MUTED).pack(side="left", padx=4)
+        self._viewer_rate = ctk.CTkLabel(bar, text="", font=font(12, mono=True), text_color=MUTED)
+        self._viewer_rate.pack(side="right", padx=4)
+        self._viewer_img = tk.Label(v, bg=BG, bd=0, highlightthickness=0, fg=MUTED,
+                                    text="Waiting for the game screen…\n(Settings → Background → Start game in background)",
+                                    font=("TkDefaultFont", 11))
+        self._viewer_img.pack(fill="both", expand=True)
+        self._viewer_photo = None
+        self._viewer_frames = []
+        v.protocol("WM_DELETE_WINDOW", self._close_viewer)
+
+    def _close_viewer(self):
+        v = getattr(self, "viewer", None)
+        self.viewer = None
+        if v is not None:
+            v.destroy()
+
+    # ---------------- flux en direct (tuile Gather + fenêtre) ----------------
+    def _start_stream(self):
+        """Un fil lit le flux du jeu à la cadence choisie (Settings → Background) et prépare les
+        images pour la tuile Gather et la fenêtre « vue du jeu » ; l'interface les affiche dès
+        qu'elles arrivent. Rien n'est lu quand aucune des deux n'est visible."""
+        self._stream_lock = threading.Lock()
+        self._stream_want = {}            # cible -> taille voulue, mis à jour par l'interface
+        self._stream_out = {}             # cible -> dernière image prête
+        self._stream_err = None
+        self._viewer_frames = []
+        self._live_mask = (None, None)
+
+        def worker():
+            while True:
+                started = time.monotonic()
+                with self._stream_lock:
+                    want = dict(self._stream_want)
+                s = background.session()
+                if not want or not s.ready:
+                    time.sleep(0.3)
+                    continue
+                try:
+                    frame = s.capture.grab()
+                    out = {}
+                    if "live" in want:
+                        out["live"] = self._rounded_live(ImageOps.fit(frame, want["live"], Image.BILINEAR))
+                    if "viewer" in want:
+                        out["viewer"] = ImageOps.contain(frame, want["viewer"], Image.BILINEAR)
+                    if "log" in want:
+                        out["log"] = ImageOps.contain(frame, want["log"], Image.BILINEAR)
+                    with self._stream_lock:
+                        self._stream_out.update(out)
+                except Exception as exc:  # noqa: BLE001
+                    self._stream_err = f"{type(exc).__name__}: {exc}"
+                    time.sleep(0.5)
+                fps = self.cfg.get("viewer_fps", 30) or 30
+                time.sleep(max(0.0, 1.0 / fps - (time.monotonic() - started)))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._stream_show()
+
+    def _rounded_live(self, img):
+        """Coins arrondis de l'image dans la tuile (masque gardé tant que la taille ne change pas)."""
+        size, mask = self._live_mask
+        if size != img.size:
+            mask = Image.new("L", img.size, 0)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, img.size[0] - 1, img.size[1] - 1],
+                                                   radius=R_TILE - 2, fill=255)
+            self._live_mask = (img.size, mask)
+        out = Image.new("RGB", img.size, BG)
+        out.paste(img, (0, 0), mask)
+        return out
+
+    def _stream_show(self):
+        want = {}
+        ready = background.session().ready
+        if getattr(self, "current_page", None) == "gather":
+            want["live"] = (max(self.live_tile.winfo_width() - 4, 64), max(self.live_tile.winfo_height() - 4, 36))
+        elif getattr(self, "current_page", None) == "settings" and self.settings_tabs.get() == "Log":
+            want["log"] = (640, 360)
+        v = getattr(self, "viewer", None)
+        viewer_open = v is not None and v.winfo_exists()
+        if viewer_open:
+            want["viewer"] = (max(self._viewer_img.winfo_width(), 64), max(self._viewer_img.winfo_height(), 36))
+        with self._stream_lock:
+            self._stream_want = want
+            out, self._stream_out = self._stream_out, {}
+        if self._stream_err:
+            self._preview_error(self._stream_err)
+            self._stream_err = None
+        now = time.monotonic()
+        if ready and "live" in out:
+            img = out["live"]
+            photo = self._live_photo
+            if photo is None or (photo.width(), photo.height()) != img.size:
+                self._live_photo = ImageTk.PhotoImage(img)
+                self.live_img.configure(image=self._live_photo)
+            else:
+                photo.paste(img)
+            if not self._live_on:
+                self.live_placeholder.place_forget()
+                self.live_img.place(relx=0.5, rely=0.5, anchor="center")
+                # au-dessus du fond dessiné de la tuile, sous les étiquettes et la barre du bas
+                self.live_img.lift()
+                for w in self._live_overlays:
+                    w.lift()
+                self._live_on = True
+        if ready and "log" in out:
+            self._show_preview(out["log"])
+        if viewer_open and "viewer" in out:
+            img = out["viewer"]
+            photo = self._viewer_photo
+            if photo is None or (photo.width(), photo.height()) != img.size:
+                self._viewer_photo = ImageTk.PhotoImage(img)
+                self._viewer_img.configure(image=self._viewer_photo, text="")
+            else:
+                photo.paste(img)
+            self._viewer_frames.append(now)
+        if viewer_open:
+            self._viewer_frames = [t for t in self._viewer_frames if now - t < 1.0]
+            self._viewer_rate.configure(text=f"{len(self._viewer_frames)} fps")
+        self.root.after(8 if (want and ready) else 250, self._stream_show)
+
     def bg_start(self, then=None):
         s = background.session()
         if s.running:
@@ -1853,6 +2016,8 @@ class App:
                 self.log("Background mode on: the macro now plays in the game screen. "
                          "Press F1 when Bee Swarm is loaded.")
                 self.q.put(("call", lambda: self._bg_text(f"Running · {w}x{h} · F1 to start the macro")))
+                if not self.cfg.get("bg_visible", True) and self.cfg.get("bg_viewer", False):
+                    self.q.put(("call", self.open_viewer))
                 if then:
                     self.q.put(("call", then))
             except Exception as exc:  # noqa: BLE001
@@ -2162,6 +2327,9 @@ class App:
         self.log_box.configure(state="normal")
         self.log_box.insert("end", time.strftime("%H:%M:%S  "), "time")
         self.log_box.insert("end", msg + "\n", "warn" if msg.startswith("[!]") else None)
+        lines = int(self.log_box.index("end-1c").split(".")[0])
+        if lines > 4000:                              # le journal détaillé grossit vite
+            self.log_box.delete("1.0", f"{lines - 3000}.0")
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
 
@@ -2176,6 +2344,7 @@ class App:
         self.log(f"Screenshot tool detected: {Screen(self.cfg['capture_backend']).backend}")
 
     def on_close(self, destroy=True):
+        self._close_viewer()
         self.stop()
         self.save_now()
         self.listener.stop()

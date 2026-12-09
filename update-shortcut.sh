@@ -20,3 +20,5 @@ EOF
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1
 echo "✔ App menu shortcut updated."
+
+#bite

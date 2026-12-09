@@ -251,6 +251,25 @@ class Vision:
             img = img.crop((x1, y1, x2, y2))
         return np.asarray(img.convert("RGB")).astype(np.int16)
 
+    def top_area(self, top, h):
+        """Bande de l'écran sous la barre du haut (buffs), sans convertir toute l'image."""
+        if not self.available():
+            return None
+        with self._lock:
+            t = time.monotonic()
+            img = self.screen.grab()
+            self.last_grab_s = time.monotonic() - t
+        if img is None:
+            return None
+        reg = self.region()
+        x1, y1 = (reg[0], reg[1]) if reg else (0, 0)
+        x2 = reg[2] if reg else img.width
+        if self.offset_y is None:
+            full = img.crop(tuple(reg)) if reg else img
+            self.oy(np.asarray(full.convert("RGB")).astype(np.int16))
+        y = y1 + self.offset_y + top
+        return np.asarray(img.crop((x1, y, x2, y + h)).convert("RGB")).astype(np.int16)
+
     def region(self):
         """Zone du jeu choisie (ignorée en mode arrière-plan : l'écran de gamescope = le jeu)."""
         if getattr(self.screen, "backend", "").startswith("gamescope"):
