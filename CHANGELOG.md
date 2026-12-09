@@ -2,14 +2,15 @@
 
 ## Unreleased
 
+- **Smoother, no more visual glitches at launch**: the window stays hidden while it's built and
+  appears in one go, already drawn (before, you saw cards and buttons pop in for 1–3 s). Scrollbars
+  no longer force the whole window to redraw on every move, the page no longer jumps after each
+  wheel step, pop-ups open already centred, and the clock / status / cycles only redraw when they
+  change. All animations and corner notifications are gone.
 - **Natrux-style pop-ups**: messages, errors and questions (like *Update available*) now open in a
-  rounded card in Natrux's colours that fades in, instead of the system's grey boxes.
+  rounded card in Natrux's colours, instead of the system's grey boxes.
 - **Smoother menus**: all pages (and settings sections) are built once and stacked; switching just
   brings the right one to the front, so nothing is laid out or redrawn again.
-- **Little animations** (Settings → Appearance, on by default): the menu highlight fades from one
-  page to the next, the status dot breathes while the macro
-  runs, and small notifications slide in at the bottom right (start / pause / stop, bag converted,
-  collected, warnings, update available…).
 - **Settings reorganised**: a menu on the left (General, Keys, Discord, Appearance, Detection,
   Background, Log, About) with short pages, instead of tabs with everything piled up in General.
   The automatic things (rejoin, focused hotkeys, update check) are together at the top of General.

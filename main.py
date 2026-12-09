@@ -27,6 +27,37 @@ except ImportError:
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
+# Fluidité : à chaque redessin, la barre de défilement de CustomTkinter force Tk à traiter
+# TOUT ce qui attend (mise en page et dessin de toute la fenêtre), en plein milieu du reste.
+# Au lancement ça fait apparaître la fenêtre morceau par morceau, et au défilement ça saccade.
+# Tk redessine de toute façon la barre au prochain moment libre : on retire cet appel.
+_ctk_scrollbar_draw = ctk.CTkScrollbar._draw
+
+
+def _scrollbar_draw(self, no_color_updates=False):
+    self._canvas.update_idletasks = _no_idle_flush
+    _ctk_scrollbar_draw(self, no_color_updates)
+
+
+def _no_idle_flush():
+    pass
+
+
+ctk.CTkScrollbar._draw = _scrollbar_draw
+
+_last_conf = {}
+
+
+def set_if_changed(widget, **kw):
+    """configure() seulement si la valeur change : chaque configure redessine le widget, et
+    certains textes sont remis 4 fois par seconde (chrono, état, cycles)."""
+    key = str(widget)
+    old = _last_conf.get(key)
+    if old == kw:
+        return
+    _last_conf[key] = kw
+    widget.configure(**kw)
+
 from core import config as C
 from core import natro
 from core import background, pwcapture
@@ -297,37 +328,9 @@ def small_button(master, text, command, primary=False, danger=False, width=96, b
                          corner_radius=16, font=font(12, True), **colors)
 
 
-def _mix(c1, c2, t):
-    """Couleur entre c1 et c2 (« #rrggbb »), t de 0 à 1 — pour les petites animations."""
-    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
-
-
-def _ease(t):
-    return 1 - (1 - t) ** 3
-
-
 # =====================================================================
 #  Fenêtres de message (à la place des boîtes grises du système)
 # =====================================================================
-def fade_in(win, ms=160, steps=8):
-    """Apparition en fondu (si le gestionnaire de fenêtres le permet)."""
-    try:
-        win.attributes("-alpha", 0.0)
-    except tk.TclError:
-        return
-
-    def step(i):
-        try:
-            win.attributes("-alpha", _ease(i / steps))
-        except tk.TclError:
-            return
-        if i < steps:
-            win.after(ms // steps, lambda: step(i + 1))
-    step(1)
-
-
 class NatruxDialogs:
     """Mêmes appels que tkinter.messagebox (askyesno, showinfo, showwarning, showerror), mais
     avec le style de Natrux : carte arrondie aux couleurs du thème, pastille d'icône, boutons
@@ -346,6 +349,7 @@ class NatruxDialogs:
         g = globals()
         mark, bg_key, fg_key = self.KINDS[kind]
         win = ctk.CTkToplevel(master, fg_color=g["BG"])
+        win.withdraw()                     # montrée une fois remplie et centrée (pas de saut)
         win.title(title)
         win.resizable(False, False)
         win.transient(master)
@@ -393,10 +397,11 @@ class NatruxDialogs:
             win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
         except tk.TclError:
             pass
+        win.deiconify()
         win.lift()
         win.focus_force()
-        fade_in(win)
         try:
+            win.wait_visibility()
             win.grab_set()
         except tk.TclError:
             pass
@@ -462,13 +467,28 @@ class App:
         self.listener.hotkeys = set(self.cfg["hotkeys"].values())
         self.listener.start()
 
+        # La fenêtre reste cachée pendant qu'on la construit, puis s'affiche d'un coup, déjà dessinée
+        # (sinon on voit les cartes et les boutons apparaître et sauter pendant 1 à 2 secondes).
+        self.root.withdraw()
         self._build()
         self.show_page("gather")
         self.refresh_paths()
+        self.root.update_idletasks()
+        # Transparente le temps du tout premier dessin (Tk ne dessine les cartes arrondies qu'une
+        # fois la fenêtre à l'écran), puis visible d'un coup : pas d'« squelette » gris au lancement.
+        try:
+            self.root.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+        self.root.deiconify()
+        self.root.update()
+        try:
+            self.root.attributes("-alpha", 1.0)
+        except tk.TclError:
+            pass
         self.root.after(100, self._poll)
         self.root.after(1500, self._startup_checks)
         self.root.after(2500, self._update_watch)
-        self.root.after(500, self._pulse)
         self.root.after(1000, self._preview_tick)
         self.root.after(300, self._start_stream)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -716,7 +736,6 @@ class App:
         except (tk.TclError, ValueError):
             inc = 1.0
         canvas.yview_scroll(steps * max(1, round(60 / inc)), "units")   # ~60 px par cran
-        self._schedule_repaint()
         return "break"
 
     def show_page(self, key):
@@ -727,18 +746,11 @@ class App:
         elif not self.title_row.winfo_ismapped():
             self.title_row.pack(fill="x", padx=32, pady=(22, 2), before=self.content)
         self._raise(self.pages[key])
-        prev = getattr(self, "_nav_active", None)
         self._nav_active = key
         for k, b in self.nav_buttons.items():
             active = k == key
-            b.configure(hover_color=SEL_HOVER if active else CARD_2)
-            if active and k != prev:
-                self.fade_colors(b, CARD, SEL, MUTED, ON_SEL)      # la pastille « s'allume »
-            elif k == prev and not active:
-                self.fade_colors(b, SEL, CARD, ON_SEL, MUTED, end_bg="transparent")
-            else:
-                b.configure(fg_color=SEL if active else "transparent",
-                            text_color=ON_SEL if active else MUTED)
+            b.configure(hover_color=SEL_HOVER if active else CARD_2, fg_color=SEL if active else "transparent",
+                        text_color=ON_SEL if active else MUTED)
         _, title, sub = next(p for p in self.PAGES if p[0] == key)
         self.page_title.configure(text=title)
         self.page_sub.configure(text=sub)
@@ -756,72 +768,6 @@ class App:
         """Met une page devant les autres (pour un CTkScrollableFrame : son cadre extérieur)."""
         outer = getattr(frame, "_parent_frame", frame)
         tk.Misc.tkraise(outer)
-
-    # ---------------- petites animations ----------------
-    def fade_colors(self, w, bg0, bg1, fg0, fg1, end_bg=None, steps=6, ms=16):
-        """Couleurs d'un bouton qui changent en douceur (menu, onglets)."""
-        if not self.cfg.get("animations", True):
-            w.configure(fg_color=end_bg or bg1, text_color=fg1)
-            return
-
-        def step(i):
-            t = _ease(i / steps)
-            try:
-                if i < steps:
-                    w.configure(fg_color=_mix(bg0, bg1, t), text_color=_mix(fg0, fg1, t))
-                    self.root.after(ms, lambda: step(i + 1))
-                else:
-                    w.configure(fg_color=end_bg or bg1, text_color=fg1)
-            except (tk.TclError, ValueError):
-                pass
-        step(1)
-
-    def _pulse(self):
-        """Le point d'état « respire » pendant que la macro tourne."""
-        e = self.engine
-        running = e is not None and e.is_alive() and getattr(self, "_state_color", None) == GREEN
-        if running and self.cfg.get("animations", True):
-            import math
-            self._pulse_t = (getattr(self, "_pulse_t", 0) + 1) % 30
-            t = (math.sin(self._pulse_t / 30 * 2 * math.pi) + 1) / 2
-            try:
-                self.state_dot.configure(text_color=_mix(GREEN, CARD, 0.65 * t))
-            except tk.TclError:
-                pass
-        self.root.after(50, self._pulse)
-
-    def toast(self, text, kind="info", ms=3200):
-        """Petite notification en bas à droite qui glisse puis s'en va."""
-        if not self.cfg.get("animations", True):
-            return
-        colors = {"info": (CARD, TEXT, SEL), "ok": (CARD, TEXT, GREEN),
-                  "warn": (CARD, TEXT, HONEY), "error": (CARD, TEXT, RED)}[kind]
-        t = ctk.CTkFrame(self.root, fg_color=colors[0], corner_radius=16, border_width=1,
-                         border_color=colors[2])
-        ctk.CTkLabel(t, text="●", text_color=colors[2], font=font(12)).pack(side="left", padx=(14, 6), pady=10)
-        label(t, text if len(text) < 120 else text[:118] + "…", 13, colors[1], True, wraplength=380,
-              justify="left").pack(side="left", padx=(0, 16), pady=8)
-        toasts = [w for w in getattr(self, "_toasts", []) if w.winfo_exists()]
-        self._toasts = toasts + [t]
-        t.update_idletasks()
-        base = 24 + sum(w.winfo_reqheight() + 10 for w in toasts)
-
-        def place(y):
-            try:
-                t.place(relx=1.0, rely=1.0, x=-24, y=-y, anchor="se")
-                t.lift()
-            except tk.TclError:
-                pass
-
-        def slide(i, frm, to, then=None):
-            y = frm + (to - frm) * _ease(i / 8)
-            place(y)
-            if i < 8:
-                self.root.after(16, lambda: slide(i + 1, frm, to, then))
-            elif then:
-                then()
-        slide(0, base - 40, base)
-        self.root.after(ms, lambda: slide(0, base, base - 60, lambda: t.destroy()))
 
     def _repaint_page(self, key):
         """Force un redessin complet de la page affichée. Sous Wayland (XWayland), Tk ne reçoit
@@ -1085,14 +1031,14 @@ class App:
         if len(pts) >= 2 and pts[-1][0] - pts[0][0] > 60:
             rate = (pts[-1][1] - pts[0][1]) / ((pts[-1][0] - pts[0][0]) / 3600)
             from core import report
-            self.stat_honey.configure(text=report.fmt(max(rate, 0)))
+            set_if_changed(self.stat_honey, text=report.fmt(max(rate, 0)))
             deltas = [max(b[1] - a[1], 0) for a, b in zip(pts[-11:], pts[-10:])]
             top = max(deltas) or 1
             self._honey_real = True
             self._draw_honey_bars([d / top for d in deltas])
-            self.honey_note.configure(text="")
+            set_if_changed(self.honey_note, text="")
         elif e is None or not e.is_alive():
-            self.honey_note.configure(text="Read from the game's honey counter while the macro runs.")
+            set_if_changed(self.honey_note, text="Read from the game's honey counter while the macro runs.")
 
     def _field_menu_icons(self, menu):
         """Icône de chaque champ dans la liste déroulante."""
@@ -1681,12 +1627,7 @@ class App:
         small_button(row, "Export settings…", self.export_settings, primary=True, width=150).pack(side="left")
         small_button(row, "Import settings…", self.import_settings, width=150).pack(side="left", padx=8)
 
-
     def _settings_look(self, page):
-        anim = Card(page, "Animations", "Pages that slide in, menu colours that fade, a breathing status "
-                    "dot and small notifications in the corner.")
-        anim.pack(fill="x", padx=12, pady=6)
-        self.switch(anim.body, self.cfg, "animations", "Animations and notifications").pack(anchor="w")
         look = Card(page, "Theme", "How Natrux looks. Natrux restarts to apply it.")
         look.pack(fill="x", padx=12, pady=6)
         row = ctk.CTkFrame(look.body, fg_color="transparent")
@@ -1990,16 +1931,10 @@ class App:
             def set(self, name):
                 if name not in app._settings_frames:
                     return
-                prev = self.current
                 for n in app._settings_frames:
-                    b = app._settings_btns[n]
-                    b.configure(hover_color=SEL_HOVER if n == name else CARD_2)
-                    if n == name and n != prev:
-                        app.fade_colors(b, CARD, SEL, TEXT, ON_SEL)
-                    elif n == prev and n != name:
-                        app.fade_colors(b, SEL, CARD, ON_SEL, TEXT, end_bg="transparent")
-                    elif n != name:
-                        b.configure(fg_color="transparent", text_color=TEXT)
+                    app._settings_btns[n].configure(hover_color=SEL_HOVER if n == name else CARD_2,
+                                                    fg_color=SEL if n == name else "transparent",
+                                                    text_color=ON_SEL if n == name else TEXT)
                 app._raise(app._settings_frames[name])
                 self.current = name
         self.settings_tabs = Nav()
@@ -2282,7 +2217,6 @@ class App:
         self._viewer_photo = None
         self._viewer_frames = []
         v.protocol("WM_DELETE_WINDOW", self._close_viewer)
-        fade_in(v)
 
     def _close_viewer(self):
         v = getattr(self, "viewer", None)
@@ -2726,15 +2660,11 @@ class App:
             short = "Stopped"
         else:
             short = "Running"
-        prev_short = getattr(self, "_state_short", None)
         self._state_color, self._state_short = color, short
-        self.state_dot.configure(text_color=color)
-        if prev_short is not None and short != prev_short and short in ("Running", "Paused", "Stopped"):
-            self.toast({"Running": "Macro running", "Paused": "Paused", "Stopped": "Macro stopped"}[short],
-                       {"Running": "ok", "Paused": "warn", "Stopped": "info"}[short])
-        self.state_text.configure(text=short, text_color=MUTED if text == "Ready" else TEXT)
+        set_if_changed(self.state_dot, text_color=color)
+        set_if_changed(self.state_text, text=short, text_color=MUTED if text == "Ready" else TEXT)
         if getattr(self, "live_phase", None) is not None:
-            self.live_phase.configure(text=text if len(text) < 60 else text[:58] + "…")
+            set_if_changed(self.live_phase, text=text if len(text) < 60 else text[:58] + "…")
 
     def set_bag(self, pct):
         if getattr(self, "_bag_shown", None) == pct or getattr(self, "bag_ring", None) is None:
@@ -2751,12 +2681,6 @@ class App:
                 kind = item[0]
                 if kind == "log":
                     self._append_log(item[1])
-                    msg = str(item[1])
-                    if msg.startswith("[!]"):
-                        self.toast(msg[3:].strip(), "warn")
-                    elif msg.startswith(("Collected:", "Bag converted", "Update available", "Rejoining",
-                                         "Bee Swarm is loaded", "Starting now")):
-                        self.toast(msg, "ok")
                 elif kind == "status":
                     self._set_state(item[1])
                 elif kind == "hotkey":
@@ -2793,10 +2717,10 @@ class App:
         if running and self.started_at:
             if not e.paused:
                 run = int(time.time() - self.started_at)
-                self.stat_time.configure(text=f"{run // 3600}:{run // 60 % 60:02d}:{run % 60:02d}")
+                set_if_changed(self.stat_time, text=f"{run // 3600}:{run // 60 % 60:02d}:{run % 60:02d}")
                 if e.phase:
                     self._set_state(e.phase)
-            self.stat_cycles.configure(text=str(e.cycles))
+            set_if_changed(self.stat_cycles, text=str(e.cycles))
             bag = e.bag_percent()
             if bag is not None:
                 self.set_bag(bag)
