@@ -342,6 +342,8 @@ class App:
         self.refresh_paths()
         self.root.after(100, self._poll)
         self.root.after(1500, self._startup_checks)
+        if self.cfg.get("update_check", True):
+            self.root.after(2500, lambda: self.check_updates(quiet=True))
         self.root.after(1000, self._preview_tick)
         self.root.after(300, self._start_stream)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -1798,6 +1800,15 @@ class App:
         label(names, f"Version {APP_VERSION} · Bee Swarm Simulator macro for Linux", 13).pack(anchor="w")
         label(names, f"Made by {APP_AUTHOR}, with Claude (Anthropic)", 15, HONEY, True).pack(anchor="w", pady=(10, 0))
 
+        upd = Card(page, "Updates", "Natrux is updated from GitHub (github.com/Nezz28/Natrux). "
+                   "Your settings, paths and logs are never touched.")
+        upd.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(upd.body, fg_color="transparent")
+        row.pack(fill="x")
+        small_button(row, "Check now", lambda: self.check_updates(quiet=False), width=120).pack(side="left")
+        small_button(row, "Update now", self.update_now, primary=True, width=120).pack(side="left", padx=8)
+        self.switch(row, self.cfg, "update_check", "Check for updates when Natrux opens").pack(side="left", padx=12)
+
         credits = Card(page, "Credits")
         credits.pack(fill="x", padx=12, pady=6)
         for title, text in [
@@ -1816,6 +1827,72 @@ class App:
             "Unofficial project: not made or supported by the NatroTeam. "
             "Not affiliated with Roblox or Onett."))
         lic.pack(fill="x", padx=12, pady=6)
+
+    # ---------------- mises à jour (GitHub) ----------------
+    def _git(self, *args, timeout=60):
+        return subprocess.run(["git", "-C", C.BASE_DIR, *args], capture_output=True, text=True,
+                              timeout=timeout)
+
+    def check_updates(self, quiet=False):
+        """Regarde sur GitHub s'il y a une nouvelle version (git fetch), sans rien changer."""
+        if not os.path.isdir(os.path.join(C.BASE_DIR, ".git")):
+            if not quiet:
+                self.log("[!] Updates: this copy of Natrux wasn't installed with git clone.")
+            return
+
+        def worker():
+            try:
+                r = self._git("fetch", "--quiet")
+                if r.returncode != 0:
+                    raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1:] or ["git fetch failed"])
+                n = int(self._git("rev-list", "--count", "HEAD..@{u}").stdout.strip() or 0)
+                log = self._git("log", "--format=• %s", "-n", "8", "HEAD..@{u}").stdout.strip()
+            except Exception as exc:  # noqa: BLE001
+                if not quiet:
+                    self.log(f"[!] Couldn't check for updates: {exc}")
+                return
+            if n:
+                self.q.put(("call", lambda: self._offer_update(n, log)))
+            elif not quiet:
+                self.log("Natrux is up to date.")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _offer_update(self, n, changes):
+        self.log(f"Update available on GitHub: {n} new change{'s' if n > 1 else ''}.")
+        if self.engine and self.engine.is_alive():
+            self.log("Stop the macro, then Settings → About → Update now.")
+            return
+        if messagebox.askyesno(APP_TITLE, f"A new version of Natrux is on GitHub "
+                               f"({n} change{'s' if n > 1 else ''}):\n\n{changes}\n\n"
+                               "Update now? Natrux restarts afterwards. Your settings are kept."):
+            self.update_now()
+
+    def update_now(self):
+        if self.engine and self.engine.is_alive():
+            self.log("Stop the macro first (F3).")
+            return
+        self.log("Updating Natrux from GitHub…")
+
+        def worker():
+            r = self._git("pull", "--ff-only", timeout=180)
+            if r.returncode != 0:
+                msg = (r.stderr or r.stdout).strip()
+                self.log("[!] Update failed: " + (msg.splitlines()[-1] if msg else "git pull failed"))
+                if "local changes" in msg or "would be overwritten" in msg:
+                    self.log("Files of Natrux were changed on this PC. To keep GitHub's version: "
+                             "git checkout -- . then git pull (your settings are not touched).")
+                return
+            self.log("Updated. Restarting Natrux…")
+            self.q.put(("call", self._restart))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _restart(self):
+        try:
+            self.save_now()
+            background.session().stop()
+        except Exception:  # noqa: BLE001
+            pass
+        os.execv(sys.executable, [sys.executable] + sys.argv)
 
     # ---------------- aperçu du jeu (mode arrière-plan) ----------------
     def _preview_tick(self):
