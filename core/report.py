@@ -205,6 +205,11 @@ class Stats:
         self.collects = 0
         self.converts = 0
         self.disconnects = 0
+        self.boss_kills = 0
+        self.vic_kills = 0
+        self.bug_kills = 0
+        self.planters = 0
+        self.sbuffs = []                # [(temps, {buff: valeur})] : StatMonitor, toutes les 6 s
         self.field_time = {}            # champ -> secondes
         self.honey = []                 # [(temps, miel)]
         self.bag = []                   # [(temps, %)]

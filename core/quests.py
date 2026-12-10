@@ -452,14 +452,19 @@ class QuestManager:
         mob_last = self.cfg.setdefault("mob_last", {})
         for n, action, where, _ in todo:
             if action == "Kill" and where in MOBS:
-                respawn, fields = MOBS[where]
-                if time.time() - mob_last.get(where, 0) >= respawn:
-                    mob_last[where] = time.time()
-                    return ("field", fields[0])
+                # comme Natro : le bug run s'en charge (QuestLadybugs, QuestSpider…)
+                from .bugrun import QUEST_NAMES
+                mob = QUEST_NAMES.get(where)
+                if mob and mob not in self.e.quest_mobs:
+                    self.e.quest_mobs.add(mob)
+                    self.e.log(f"Quest: {where} added to the bug run.")
+                continue
             elif action == "Get" and where in ("BlueBoost", "RedBoost"):
                 bid = "blue" if where == "BlueBoost" else "red"
                 if self.e.booster_ready(bid):
                     return ("boost", bid)
+            elif action == "Get" and where == "Ant":
+                self.e.quest_ant = True                  # machines.ant fera l'Ant Challenge
             elif action in ("Get", "Feed"):
                 what = "Ant Challenge" if where == "Ant" else f"feeding {where}"
                 self.e.warn_once(f"q{action}{where}", f"Quest objective not supported yet: {what}.")

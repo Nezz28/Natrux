@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- **Scheduled reconnect, like Natro**: Settings → General → *Reconnect every (hours)* leaves and
+  rejoins your private server on a schedule; the session and its stats carry on.
+- **Hourly report = Natro's StatMonitor**: same layout as StatMonitor v2.3 (honey/sec coloured by
+  gather / convert / other, backpack gradient, buff uptime rows with Natro's icons, last hour,
+  session with the 12 h honey curve, buffs and nectars, planters, stats). Buffs are read every 6 s
+  like StatMonitor; Natrux's own Sober speed detection fills in haste and bear morphs.
+- **Bug run, like Natro**: Spider, Ladybugs (Strawberry, Mushroom, Clover), Rhino Beetles (Clover,
+  Blue Flower, Bamboo, Pineapple), Mantis (Pineapple, Pine Tree), Werewolf (Pumpkin) and Scorpions
+  (Rose), in Natro's order, walking from one field to the next, with the same fight timings and
+  token pick-up. Monster respawn bonus setting. Quests that ask for kills add the monster to the
+  bug run (and *Get Ant* plays the Ant Challenge).
+- **Night**: detects the night like Natro, confirms it, then plays the **Night Memory Match** and
+  hunts the **Vicious Bee** (Stinger Hunt) in the fields you pick, reading the game chat.
+- **Memory Match, like Natro**: Normal (2 h), Mega (4 h), Extreme (8 h) in Collect/Kill, Winter
+  (4 h) in Beesmas. Remembers every item it turns over and plays known pairs first.
+- **Natro machines**: Blender (3 slots, crafts in turn, collects what's done), Wind Shrine (2
+  donations), Sticker Stack (sticker, skins, vouchers or tickets, reads the Stack Boost time),
+  Sticker Printer (choose the egg), Ant Pass with the **Ant Challenge** (buys a pass if you want,
+  keeps or replaces the amulet), Robo Pass up to 10, and **Auto Field Boost** (free booster, then
+  field dice and glitter from your hotbar until the field is boosted). Same timings, clicks and
+  images as Natro; settings in Collect/Kill and Boost.
+- Natro's own images (for these detections) ship in `natro/images/natro.zip`;
+  `tools/extract_natro_images.py` rebuilds it from a Natro Macro folder.
+- **Beesmas, like Natro**: Stockings, Beesmas Feast, Gingerbread House, Snow Machine (then the
+  Honeystorm), Candles, Samovar, Lid Art, Gummy Beacon, Robo Bear Party De-Level, and the Honey
+  Wreath on the way back to the hive, with the same cooldowns, paths and token pick-up walks as
+  Natro. The Beesmas page turns them on; *Auto* follows Natro's own "Beesmas is on" switch.
+- **Honeystorm** in Collect/Kill (every 4 h, then sweeps the field for tokens).
 - **Discord like Natro Macro**: status messages as they happen (Traveling, Gathering started /
   ended with the time and reason, Converting: Bag / Balloon with a screenshot of the game, Current
   Honey/Pollen), and an **hourly report** image every hour on the hour: honey/sec, backpack, buff

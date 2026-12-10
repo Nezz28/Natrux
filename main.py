@@ -61,7 +61,7 @@ def set_if_changed(widget, **kw):
 from core import config as C
 from core import natro
 from core import background, pwcapture
-from core import bosses, webhook
+from core import bosses, bugrun, extras, machines, memorymatch, night, webhook
 from core import quests as Q
 from core.icons import GAME_DIR, field_icon, game_icon, has_game_pictures
 from core.inputs import InputListener, VirtualKeyboard, pretty
@@ -438,7 +438,7 @@ class App:
         ("collect", "Collect/Kill", "Clock, dispensers, bosses and your own collectibles"),
         ("boost", "Boost", "Field boosters and hotbar items"),
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
-        ("beesmas", "Beesmas", "Beesmas collectibles — coming soon"),
+        ("beesmas", "Beesmas", "Beesmas collectibles and the Honey Wreath — like Natro"),
         ("paths", "Paths", "Built-in Natro paths and custom paths"),
         ("settings", "Settings", "Keys, Discord, look, detection, background mode, log and updates"),
     ]
@@ -474,6 +474,7 @@ class App:
         self._build()
         self.show_page("gather")
         self.refresh_paths()
+        self.root.after(30000, self._reconnect_tick)
         self.root.update_idletasks()
         # Transparente le temps du tout premier dessin (Tk ne dessine les cartes arrondies qu'une
         # fois la fenêtre à l'écran), puis visible d'un coup : pas d'« squelette » gris au lancement.
@@ -652,7 +653,7 @@ class App:
         builders = {
             "gather": self._page_gather, "hive": self._page_hive,
             "collect": self._page_collect,
-            "boost": lambda p: (self._page_boost(p), self._page_hotbar(p)),
+            "boost": lambda p: (self._page_boost(p), self._page_hotbar(p), self._boost_extras(p)),
             "quests": self._page_quests, "beesmas": self._page_beesmas,
             "paths": self._page_paths, "settings": self._page_settings,
         }
@@ -1128,22 +1129,20 @@ class App:
         grid = card.body
         for c in range(2):
             grid.grid_columnconfigure(c, weight=1, uniform="c")
-        for i, (cid, name, cooldown) in enumerate(natro.COLLECTS):
-            st = self.cfg["collects"].setdefault(cid, {"enabled": False, "last": 0})
-            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
-            tile.grid(row=i // 2, column=i % 2, sticky="nsew", padx=4, pady=4)
-            self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
-            pic = self.game_pic(tile, name)
-            if pic:
-                pic.pack(side="left", padx=(4, 8))
-            label(tile, name, 13, TEXT, True).pack(side="left")
-            h = cooldown // 3600
-            label(tile, f"{h} h" if h else f"{cooldown // 60} min", 12).pack(side="right", padx=14)
-            # minuteur : prêt / dans combien de temps (d'après la dernière visite de la macro)
-            timer = label(tile, "", 12, TEXT, True)
-            timer.pack(side="right")
-            self._collect_timers.append((timer, cid, cooldown))
+        items = [(c[0], c[1], c[2]) for c in natro.COLLECTS] + [(c[0], c[1], c[2]) for c in extras.OTHER]
+        for i, (cid, name, cooldown) in enumerate(items):
+            self._collect_tile(grid, i, 2, cid, name, cooldown)
 
+        self._machines_card(page)
+        mm = Card(page, "Memory Match", "Like Natro: plays the Memory Match, remembering every item it sees.")
+        mm.pack(fill="x", padx=12, pady=6)
+        grid = mm.body
+        for c in range(3):
+            grid.grid_columnconfigure(c, weight=1, uniform="m")
+        for i, game in enumerate(("Normal", "Mega", "Extreme")):
+            self._collect_tile(grid, i, 3, game.lower() + "mm", f"{game} Memory Match",
+                               memorymatch.GAMES[game][0])
+        self._bugrun_card(page)
         self._bosses_card(page)
         self.root.after(500, self._tick_collect_timers)
 
@@ -1161,6 +1160,22 @@ class App:
                                         border_color=BORDER, text_color=TEXT)
         self.new_collect.pack(side="left")
         small_button(add, "+ Add", self._add_collect, primary=True).pack(side="left", padx=8)
+
+    def _collect_tile(self, grid, i, cols, cid, name, cooldown, note=""):
+        st = self.cfg["collects"].setdefault(cid, {"enabled": False, "last": 0})
+        tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
+        tile.grid(row=i // cols, column=i % cols, sticky="nsew", padx=4, pady=4)
+        self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
+        pic = self.game_pic(tile, name)
+        if pic:
+            pic.pack(side="left", padx=(4, 8))
+        label(tile, name + note, 13, TEXT, True).pack(side="left")
+        h = cooldown / 3600
+        label(tile, (f"{h:g} h" if h >= 1 else f"{cooldown // 60} min"), 12).pack(side="right", padx=14)
+        # minuteur : prêt / dans combien de temps (d'après la dernière visite de la macro)
+        timer = label(tile, "", 12, TEXT, True)
+        timer.pack(side="right")
+        self._collect_timers.append((timer, cid, cooldown))
 
     def _tick_collect_timers(self):
         now = time.time()
@@ -1192,6 +1207,142 @@ class App:
             if pic:
                 pic.pack(side="left", padx=(4, 8))
             label(tile, name, 13, TEXT, True).pack(side="left", padx=(0, 12))
+
+    # ---------------- machines de Natro ----------------
+    def _line(self, master, text, sub=""):
+        row = ctk.CTkFrame(master, fg_color=CARD_2, corner_radius=16)
+        row.pack(fill="x", pady=3)
+        box = ctk.CTkFrame(row, fg_color="transparent")
+        box.pack(side="left", padx=14, pady=8)
+        label(box, text, 13, TEXT, True).pack(anchor="w")
+        if sub:
+            label(box, sub, 11).pack(anchor="w")
+        right = ctk.CTkFrame(row, fg_color="transparent")
+        right.pack(side="right", padx=10, pady=6)
+        return right
+
+    def _rotation_rows(self, master, slots, items, title):
+        """Emplacements Blender / Wind Shrine : objet, quantité, nombre de fois (∞ = Infinite)."""
+        repeats = [str(i) for i in range(1, 11)] + ["Infinite"]
+        for i, slot in enumerate(slots):
+            slot["repeat"] = str(slot.get("repeat", 1))
+            r = self._line(master, f"{title} {i + 1}")
+            self.option(r, slot, "item", ["None"] + items, width=170).pack(side="left", padx=4)
+            label(r, "×", 12).pack(side="left", padx=(8, 2))
+            self.stepper(r, slot, "amount", 1, 1000, bg=CARD_2).pack(side="left", padx=4)
+            label(r, "times", 12).pack(side="left", padx=(8, 2))
+            self.option(r, slot, "repeat", repeats, width=96).pack(side="left", padx=4)
+
+    def _machines_card(self, page):
+        card = Card(page, "Machines", "Like Natro: done with the collectibles, in the same order.")
+        card.pack(fill="x", padx=12, pady=6)
+        b = card.body
+        ant = self.cfg.setdefault("ant", {"action": "Pass", "buy": False, "amulet": "keep"})
+        r = self._line(b, "Ant Pass", "Turn on the Ant Pass tile above. Challenge: plays the Ant Challenge "
+                                      "with each pass.")
+        self.segmented(r, ant, "action", ["Pass", "Challenge"]).pack(side="left", padx=4)
+        self.switch(r, ant, "buy", "Buy a pass when out").pack(side="left", padx=10)
+        label(r, "Amulet", 12).pack(side="left", padx=(10, 4))
+        self.segmented(r, ant, "amulet", ["keep", "replace"], labels={"keep": "Keep", "replace": "Replace"}
+                       ).pack(side="left")
+
+        sp = self.cfg.setdefault("sticker_printer", {"enabled": False, "egg": "Basic", "last": 0})
+        r = self._line(b, "Sticker Printer", "Every hour, prints a sticker with the egg you choose.")
+        self.option(r, sp, "egg", machines.PRINTER_EGGS, width=120).pack(side="left", padx=4)
+        self.switch(r, sp, "enabled", "").pack(side="left", padx=10)
+
+        bl = self.cfg.setdefault("blender", {"enabled": False, "rot": 0, "last_rot": 0, "claim": False})
+        machines._blender_slots(bl)
+        r = self._line(b, "Blender", "Crafts each slot in turn (5 min per item), and collects what's done.")
+        self.switch(r, bl, "enabled", "").pack(side="left", padx=10)
+        self._rotation_rows(b, bl["slots"], machines.BLENDER_ITEMS, "Blender slot")
+
+    def _bugrun_card(self, page):
+        card = Card(page, "Bug run", (
+            "Like Natro: kills the field monsters when they're back, walking from one field to the next, "
+            "and picks up their tokens. Quests that ask for kills add the monster here by themselves."))
+        card.pack(fill="x", padx=12, pady=6)
+        grid = ctk.CTkFrame(card.body, fg_color="transparent")
+        grid.pack(fill="x")
+        for c in range(3):
+            grid.grid_columnconfigure(c, weight=1, uniform="bug")
+        br = self.cfg.setdefault("bugrun", {})
+        for i, (mob, name, respawn) in enumerate(bugrun.MOBS):
+            st = br.setdefault(mob, {"enabled": False, "loot": True, "last": 0})
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
+            tile.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
+            self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
+            box = ctk.CTkFrame(tile, fg_color="transparent")
+            box.pack(side="left", padx=4)
+            label(box, name, 13, TEXT, True).pack(anchor="w")
+            label(box, f"every {respawn // 60} min", 11).pack(anchor="w")
+            self.switch(tile, st, "loot", "Loot").pack(side="right", padx=10)
+        r = self._line(card.body, "Monster respawn", "Your respawn bonus in % (Natro's Monster Respawn Time)")
+        self.cfg.setdefault("monster_respawn", 0)
+        self.stepper(r, self.cfg, "monster_respawn", 0, 50, bg=CARD_2).pack(side="left")
+
+        sting = self.cfg.setdefault("stinger", {"enabled": False, "daily_bonus": False, "last_killed": 0,
+                                                "fields": {f[0]: True for f in night.VB_FIELDS}})
+        card = Card(page, "Night: Vicious Bee and Night Memory Match", (
+            "Like Natro: watches for the night, then plays the Night Memory Match and hunts the Vicious "
+            "Bee in the fields you pick (it opens the chat to see the Vicious Bee messages)."))
+        card.pack(fill="x", padx=12, pady=6)
+        r = self._line(card.body, "Stinger Hunt", "Daily bonus only: just one kill per day.")
+        self.switch(r, sting, "daily_bonus", "Daily bonus only").pack(side="left", padx=10)
+        self.switch(r, sting, "enabled", "").pack(side="left", padx=10)
+        r = self._line(card.body, "Fields")
+        for f in night.VB_FIELDS:
+            sting["fields"].setdefault(f[0], True)
+            self.switch(r, sting["fields"], f[0], f[0]).pack(side="left", padx=6)
+        grid = ctk.CTkFrame(card.body, fg_color="transparent")
+        grid.pack(fill="x", pady=(4, 0))
+        grid.grid_columnconfigure(0, weight=1)
+        self._collect_tile(grid, 0, 1, "nightmm", "Night Memory Match", memorymatch.GAMES["Night"][0])
+
+    def _boost_extras(self, page):
+        ss = self.cfg.setdefault("sticker_stack", {"enabled": False, "item": "Sticker", "auto_timer": True,
+                                                   "timer": 900, "hive": False, "cub": False,
+                                                   "voucher": False, "last": 0})
+        card = Card(page, "Sticker Stack", "Like Natro: stacks a sticker (or tickets) for the Stack Boost.")
+        card.pack(fill="x", padx=12, pady=6)
+        r = self._line(card.body, "Sticker Stack", "Auto timer: reads the Stack Boost time in the game.")
+        self.option(r, ss, "item", ["Sticker", "Tickets", "Sticker+Tickets"], width=150).pack(side="left", padx=4)
+        self.switch(r, ss, "enabled", "").pack(side="left", padx=10)
+        r = self._line(card.body, "Also stack")
+        for k, t in (("hive", "Hive skins"), ("cub", "Cub skins"), ("voucher", "Vouchers")):
+            self.switch(r, ss, k, t).pack(side="left", padx=8)
+        r = self._line(card.body, "Timer", "Seconds between two stacks when the auto timer is off.")
+        self.switch(r, ss, "auto_timer", "Auto").pack(side="left", padx=8)
+        self.stepper(r, ss, "timer", 60, 7200, 60, bg=CARD_2).pack(side="left", padx=4)
+
+        sh = self.cfg.setdefault("shrine", {"enabled": False, "rot": 0, "last": 0})
+        machines._shrine_slots(sh)
+        card = Card(page, "Wind Shrine", "Like Natro: donates every hour, slot 1 then slot 2.")
+        card.pack(fill="x", padx=12, pady=6)
+        r = self._line(card.body, "Wind Shrine")
+        self.switch(r, sh, "enabled", "").pack(side="left", padx=10)
+        self._rotation_rows(card.body, sh["slots"], machines.SHRINE_ITEMS, "Donation")
+
+        afb = self.cfg.setdefault("afb", {
+            "enabled": False, "refresh": 15, "booster": True, "dice": False, "dice_slot": 2, "dice_limit": 0,
+            "glitter": False, "glitter_slot": 3, "glitter_limit": 0, "hours_limit": 0, "last_boosted": 0,
+            "by": "none", "stacks": 0, "dice_used": 0, "glitter_used": 0})
+        card = Card(page, "Auto Field Boost", (
+            "Like Natro: keeps your gathering field boosted with its free booster, then field dice and "
+            "glitter from your hotbar."))
+        card.pack(fill="x", padx=12, pady=6)
+        r = self._line(card.body, "Auto Field Boost", "Boost again after (minutes)")
+        self.stepper(r, afb, "refresh", 1, 60, bg=CARD_2).pack(side="left", padx=4)
+        self.switch(r, afb, "enabled", "").pack(side="left", padx=10)
+        r = self._line(card.body, "Free field booster")
+        self.switch(r, afb, "booster", "").pack(side="left", padx=10)
+        for k, t in (("dice", "Field dice"), ("glitter", "Glitter")):
+            r = self._line(card.body, t, "Hotbar slot · stop after (0 = never)")
+            self.stepper(r, afb, f"{k}_slot", 1, 7, bg=CARD_2).pack(side="left", padx=4)
+            self.stepper(r, afb, f"{k}_limit", 0, 999, bg=CARD_2).pack(side="left", padx=4)
+            self.switch(r, afb, k, "").pack(side="left", padx=10)
+        r = self._line(card.body, "Stop after (hours, 0 = never)")
+        self.stepper(r, afb, "hours_limit", 0, 48, bg=CARD_2).pack(side="left", padx=4)
 
     def _bosses_card(self, page):
         card = Card(page, "Bosses", (
@@ -1242,24 +1393,39 @@ class App:
                 label(tile, "0 = until it's dead", 11).pack(anchor="w", padx=14, pady=(0, 10))
 
     def _page_beesmas(self, page):
-        card = Card(page, "Beesmas — coming soon", (
-            "The macro will do the Beesmas collectibles like Natro, between two gathers once their "
-            "cooldown is over."))
+        card = Card(page, "Beesmas", (
+            "Like Natro: done between two gathers once their cooldown is over, only while the Beesmas "
+            "event is on. The Honey Wreath is picked up on the way back to the hive (walk return)."))
         card.pack(fill="x", padx=12, pady=6)
-        grid = card.body
-        for c in range(3):
-            grid.grid_columnconfigure(c, weight=1, uniform="x")
-        items = ["Stockings", "Beesmas Feast", "Gingerbread House", "Snow Machine", "Candles",
-                 "Samovar", "Lid Art", "Gummy Beacon", "Honey Wreath", "Winter Memory Match",
-                 "Robo Bear Party"]
-        for i, name in enumerate(items):
-            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
-            tile.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
-            pic = self.game_pic(tile, name, 26)
-            if pic:
-                pic.pack(side="left", padx=(10, 0))
-            label(tile, name, 12, MUTED, True).pack(side="left", padx=12, pady=8)
-            label(tile, "soon", 11, HONEY).pack(side="right", padx=10)
+        row = ctk.CTkFrame(card.body, fg_color="transparent")
+        row.pack(fill="x", pady=(0, 10))
+        label(row, "Event", 13, TEXT, True).pack(side="left")
+        self.beesmas_state = label(row, "", 12)
+
+        self.cfg.setdefault("beesmas_mode", "Auto")
+        self.segmented(row, self.cfg, "beesmas_mode", ["Auto", "On", "Off"],
+                       command=self._beesmas_state_text).pack(side="left", padx=12)
+        self.beesmas_state.pack(side="left", padx=6)
+        grid = ctk.CTkFrame(card.body, fg_color="transparent")
+        grid.pack(fill="x")
+        for c in range(2):
+            grid.grid_columnconfigure(c, weight=1, uniform="b")
+        for i, (cid, name, cooldown, cannon) in enumerate(extras.BEESMAS):
+            self._collect_tile(grid, i, 2, cid, name, cooldown, " (cannon)" if cannon else "")
+        self._collect_tile(grid, len(extras.BEESMAS), 2, "wintermm", "Winter Memory Match",
+                           memorymatch.GAMES["Winter"][0])
+
+        def check():
+            extras.fetch_now()
+            self.q.put(("call", self._beesmas_state_text))
+        threading.Thread(target=check, daemon=True).start()
+
+    def _beesmas_state_text(self):
+        mode = self.cfg.get("beesmas_mode", "Auto")
+        on = extras.beesmas_active(self.cfg)
+        txt = ("Beesmas is on right now (from Natro)" if on else "Beesmas isn't on right now (from Natro)") \
+            if mode == "Auto" else ("Always on" if mode == "On" else "Off")
+        self.beesmas_state.configure(text=txt, text_color=GREEN if on else MUTED)
 
     def _fill_collects(self):
         for w in self.collect_rows.winfo_children():
@@ -1605,6 +1771,14 @@ class App:
             ("update_check", "Look for Natrux updates on GitHub (when it opens, then every 5 min)"),
         ]:
             self.switch(auto.body, self.cfg, key, text).pack(anchor="w", pady=4)
+        r = ctk.CTkFrame(auto.body, fg_color="transparent")
+        r.pack(fill="x", pady=(6, 0))
+        box = ctk.CTkFrame(r, fg_color="transparent")
+        box.pack(side="left")
+        label(box, "Reconnect every (hours)", 13, TEXT, True).pack(anchor="w")
+        label(box, "Like Natro: leaves and rejoins your private server on a schedule (0 = never).", 11).pack(anchor="w")
+        self.cfg.setdefault("reconnect_every_h", 0)
+        self.stepper(r, self.cfg, "reconnect_every_h", 0, 24).pack(side="right")
 
         game = Card(page, "Timing", "Waits around resets, converting and starting.")
         game.pack(fill="x", padx=12, pady=6)
@@ -2554,6 +2728,9 @@ class App:
         self.pending = None
         self._user_stopped = False
         self.started_at = time.time()
+        h = float(self.cfg.get("reconnect_every_h", 0))
+        if h > 0 and not getattr(self, "_rejoining", False):
+            self._next_reconnect = time.time() + h * 3600
         self.log("Starting the macro.")
         self.engine = Engine(self.cfg, self.input_dev(), self.make_screen(), self.log,
                              self.status, on_finish=self._engine_finished,
@@ -2567,9 +2744,23 @@ class App:
         self._session_stats = self.engine.stats
         self.engine.start()
 
+    def _reconnect_tick(self):
+        """Reconnexion programmée (Natro : Reconnect every X hours) : on quitte et on rejoint le
+        serveur privé toutes les X heures, la session continue."""
+        h = float(self.cfg.get("reconnect_every_h", 0))
+        e = self.engine
+        if (h > 0 and e and e.is_alive() and e.job is Engine.main_loop
+                and time.time() >= getattr(self, "_next_reconnect", float("inf"))):
+            self._next_reconnect = time.time() + h * 3600
+            self.log(f"Scheduled reconnect (every {h:g} h): rejoining your private server.")
+            e.finish_reason = "reconnect"
+            e.stop()
+        self.root.after(30000, self._reconnect_tick)
+
     def _engine_finished(self, e):
         self.status("Stopped")
-        if (getattr(e, "finish_reason", "") == "disconnected" and self.cfg.get("auto_rejoin", True)
+        reason = getattr(e, "finish_reason", "")
+        if ((reason == "reconnect" or (reason == "disconnected" and self.cfg.get("auto_rejoin", True)))
                 and not getattr(self, "_user_stopped", False)):
             self._rejoining = True
             self._session_report_hour = getattr(e, "_report_hour", None)

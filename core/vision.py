@@ -24,8 +24,25 @@ def _rgb(c):
     return ((c >> 16) & 255, (c >> 8) & 255, c & 255)
 
 
+_NATRO_ZIP = None
+
+
+def _natro_image(name):
+    """Images de Natro (natro/images/natro.zip, voir tools/extract_natro_images.py)."""
+    global _NATRO_ZIP
+    import io
+    import zipfile
+    if _NATRO_ZIP is None:
+        _NATRO_ZIP = zipfile.ZipFile(os.path.join(IMG_DIR, "natro.zip"))
+        _NATRO_ZIP.lower = {n.lower(): n for n in _NATRO_ZIP.namelist()}
+    real = _NATRO_ZIP.lower.get((name + ".png").lower(), name + ".png")   # Natro mélange les majuscules
+    return Image.open(io.BytesIO(_NATRO_ZIP.read(real)))
+
+
 class Template:
     def __init__(self, name, im=None):
+        if im is None and name.startswith("natro/"):
+            im = _natro_image(name[len("natro/"):])
         if im is None:
             im = Image.open(os.path.join(IMG_DIR, name + ".png"))
         im = im.convert("RGBA")

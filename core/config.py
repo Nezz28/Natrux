@@ -114,6 +114,7 @@ def _defaults():
         "auto_rejoin": True,            # rejoindre le serveur privé après une déconnexion / un crash
         "hotkeys_focus_only": True,     # F1 / F2 / F3 seulement quand Natrux a le focus
         "update_check": True,
+    "beesmas_mode": "Auto",             # Auto (comme Natro) / On / Off
     "webhook_events": True,             # Discord : récolte, trajets, conversions…
     "webhook_screens": True,            # … avec une capture du jeu
     "webhook_hourly": True,             # rapport en image toutes les heures
@@ -125,7 +126,7 @@ def _defaults():
             "rot_down": "KEY_PAGEDOWN", "zoom_in": "KEY_I", "zoom_out": "KEY_O",
             "jump": "KEY_SPACE", "interact": "KEY_E", "shift": "KEY_LEFTSHIFT",
             "menu": "KEY_ESC", "reset": "KEY_R", "confirm": "KEY_ENTER", "leave": "KEY_L",
-            "sprinkler": "KEY_1",
+            "sprinkler": "KEY_1", "chat": "KEY_SLASH",
             "slot2": "KEY_2", "slot3": "KEY_3", "slot4": "KEY_4",
             "slot5": "KEY_5", "slot6": "KEY_6", "slot7": "KEY_7",
         },

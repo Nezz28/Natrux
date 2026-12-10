@@ -53,6 +53,7 @@ class BossManager:
         if bid:
             self.st(bid)["last"] = time.time()
         self.cfg["boss_kills"] = int(self.cfg.get("boss_kills", 0)) + 1
+        self.e.stats.boss_kills += 1
         self.e.save_cfg()
         self.e.log(f"{name} defeated!")
         webhook.send(self.cfg.get("webhook_url"), f"⚔️ {name} defeated.")

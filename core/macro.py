@@ -6,7 +6,7 @@ import threading
 import time
 
 from . import config as C
-from . import movespeed, natro, report, webhook
+from . import bugrun, extras, machines, memorymatch, movespeed, natro, night, report, statmon, webhook
 from .inputs import BTN_LEFT, code_of
 from .bosses import BossManager
 from .quests import QuestManager
@@ -71,6 +71,10 @@ class Engine(threading.Thread):
         self.quests = QuestManager(self)
         self.bosses = BossManager(self)
         self.stats = report.Stats()
+        self.afb = machines.FieldBoost(self)
+        self.bugrun = bugrun.BugRun(self)
+        self.night = night.Night(self)
+        self.quest_mobs = set()               # monstres demandés par une quête
         self.wait_for_game = wait_for_game
         self._down_at = {}
         self._speed_note = (None, 0.0)          # derniers buffs de vitesse signalés dans le journal
@@ -314,8 +318,9 @@ class Engine(threading.Thread):
         now = time.time()
         a = max(self.stats.start, now - 3600)
         try:
-            png = hourly.render(self.stats, a, now, "v" + str(getattr(self, "version", "")),
-                                "built-in digits" + (" + tesseract" if report.ocr_available() else ""))
+            png = statmon.render(self.stats, a, now, "v" + str(getattr(self, "version", "")),
+                                 "built-in digits" + (" + tesseract" if report.ocr_available() else ""),
+                                 planters=self.cfg.get("planters_state"))
         except Exception as exc:  # noqa: BLE001
             self.log(f"[!] Couldn't draw the hourly report: {exc}")
             return
@@ -959,6 +964,31 @@ class Engine(threading.Thread):
                         self._bag_logged = pct
                         self.dlog(f"Bag {pct} %")
                     self.bag = (pct, time.time())
+                # nuit (comme background.ahk de Natro)
+                if time.time() - getattr(self, "_night_t", 0) >= 3 and self.night.wanted():
+                    self._night_t = time.time()
+                    try:
+                        self.night.check(f if f is not None else self.vision.frame())
+                    except Exception:  # noqa: BLE001
+                        pass
+                # buffs façon StatMonitor de Natro, toutes les 6 s
+                if time.time() - getattr(self, "_smon_t", 0) >= 6:
+                    self._smon_t = time.time()
+                    try:
+                        ff = f if f is not None else self.vision.frame()
+                        if ff is not None:
+                            oy = self.vision.oy(ff)
+                            sv = statmon.detect(ff[oy + 30:oy + 80])
+                            # les icônes de Natro ne collent pas toujours sous Sober : la détection
+                            # de vitesse de Natrux (faite pour Sober) complète haste et ours
+                            if self.stats.buffs and time.time() - self.stats.buffs[-1][0] < 15:
+                                mb = self.stats.buffs[-1]
+                                sv["haste"] = max(sv.get("haste", 0), mb[1])
+                                sv["bear"] = max(sv.get("bear", 0), mb[4])
+                            self.stats.sbuffs.append((time.time(), sv))
+                            self.stats.sbuffs = [x for x in self.stats.sbuffs if x[0] > time.time() - 13 * 3600]
+                    except Exception:  # noqa: BLE001
+                        pass
                 # sac et buffs toutes les 10 s, pour le rapport horaire
                 if time.time() - getattr(self, "_stat_t", 0) >= 10:
                     self._stat_t = time.time()
@@ -1017,6 +1047,9 @@ class Engine(threading.Thread):
     def gather(self, slot):
         """nm_GoGather (sans planteurs ni chasse aux boosts ; le champ peut venir d'une quête)."""
         field = slot["field"]
+        self.afb.plan(field)                        # Auto Field Boost (comme Natro)
+        if self.afb.use_booster:
+            self.afb.booster(field)
         self.reset_character(convert=True)
         self.set_phase(f"Going to {field}")
         self.wh_status(f"Traveling: {field}")
@@ -1053,8 +1086,13 @@ class Engine(threading.Thread):
         limit = float(slot["gather_minutes"]) * 60
         pack = float(slot["bag_percent"])
 
+        afb_t = [0.0]
+
         def check():
             self.hotbar_tick()
+            if self.clock - afb_t[0] >= 1:
+                afb_t[0] = self.clock
+                self.afb.tick(field)
             if self.clock - start >= limit:
                 return "Time's up"
             if self.bosses.mondo_due():
@@ -1157,6 +1195,7 @@ class Engine(threading.Thread):
             self.set_phase("Returning to hive")
             self.wh_status("Traveling: Hive")
             if self.run_script("wf", natro.path_id(field)):
+                extras.wreath(self)                 # Beesmas : Honey Wreath, près des ruches
                 found = self.find_hive_slot()
                 path = self.record_stop()          # le dernier retour est toujours gardé
                 if not found and path:
@@ -1368,13 +1407,27 @@ class Engine(threading.Thread):
         self.wait(0.5)
         return True
 
+    def collect_list(self):
+        """Dans l'ordre de nm_Collect de Natro : machines et distributeurs, Beesmas, puis le reste."""
+        out = [(cid, name, cd, cid == "royaljellydis") for cid, name, cd in natro.COLLECTS]
+        if extras.beesmas_active(self.cfg):
+            out += [b for b in extras.BEESMAS if b[0] != "wreath"]
+        return out + extras.OTHER
+
     def do_collects(self):
-        for cid, name, cooldown in natro.COLLECTS:
+        for cid, name, cooldown, cannon in self.collect_list():
+            if cid in ("antpass", "robopass"):
+                continue                            # machines.ant / machines.robo, après le Blender
+            if cid != "clock" and not getattr(self, "_machines_done", False):
+                self._machines_done = True          # nm_Collect : Clock, Blender, Ant, Robo Pass…
+                machines.blender(self)
+                machines.ant(self)
+                machines.robo(self)
             st = self.cfg["collects"].get(cid, {})
             if not st.get("enabled") or time.time() - st.get("last", 0) <= cooldown:
                 continue
-            if cid == "royaljellydis" and self.natro_vars()["MoveMethod"].lower() == "walk":
-                self.warn_once("rj", "Royal Jelly Dispenser needs the “Cannon” method.")
+            if cannon and self.natro_vars()["MoveMethod"].lower() == "walk":
+                self.warn_once("cannon_" + cid, f"{name} needs the “Cannon” move method.")
                 continue
             collected, left = False, None
             for attempt in range(2):
@@ -1389,6 +1442,22 @@ class Engine(threading.Thread):
                     self.log(f"Collected: {name}.")
                     self.stats.collects += 1
                     collected = True
+                    self.wait(extras.WAIT_AFTER_E.get(cid, 0))
+                    if cid == "snowmachine":
+                        # comme Natro : on enchaîne sur le Honeystorm, puis on ramasse
+                        st["last"] = time.time()
+                        self.save_cfg()
+                        extras.snow_machine_to_honeystorm(self)
+                        hs = self.cfg["collects"].setdefault("honeystorm", {"enabled": False, "last": 0})
+                        if hs.get("enabled") and self.press_e_if_prompt():
+                            hs["last"] = time.time()
+                            self.log("Collected: Honeystorm.")
+                        extras.loot_honeystorm(self)
+                    elif cid == "honeystorm":
+                        extras.loot_honeystorm(self)
+                    elif cid in extras.LOOT:
+                        self.set_phase(f"Looting: {name}")
+                        extras.LOOT[cid](self)
                     break
                 # pas de bouton E : pas encore prêt ? on lit le temps restant affiché par le jeu
                 left = self.read_cooldown_left()
@@ -1407,6 +1476,12 @@ class Engine(threading.Thread):
                 self.debug_shot(f"collect_{cid}")
             self.cfg["collects"][cid] = st
             self.save_cfg()
+        self._machines_done = False
+        games = (["Winter"] if extras.beesmas_active(self.cfg) else []) + ["Normal", "Mega", "Extreme"]
+        for game in games:                          # nm_MemoryMatch, dans l'ordre de Natro
+            if memorymatch.due(self, game):
+                memorymatch.play(self, game)
+        machines.sticker_printer(self)
         for c in self.cfg.get("custom_collects", []):
             if not c.get("enabled") or not C.has_path(c["name"]):
                 continue
@@ -1441,6 +1516,8 @@ class Engine(threading.Thread):
         return left
 
     def do_boosters(self):
+        machines.sticker_stack(self)               # nm_Boost : Sticker Stack, Wind Shrine, boosters
+        machines.wind_shrine(self)
         for bid, name, cooldown, after in natro.BOOSTERS:
             st = self.cfg["boosters"].get(bid, {})
             if not st.get("enabled") or time.time() - st.get("last", 0) <= cooldown:
@@ -1514,9 +1591,11 @@ class Engine(threading.Thread):
         self.wh_status("Macro: Started", webhook.GREEN)
         while True:
             for slot in slots:
+                self.night.run()                    # nuit : Night Memory Match, Vicious Bee
                 if self.bosses.mondo_due():
                     self.bosses.mondo()
                 self.do_collects()
+                self.bugrun.run()                   # nm_Bugrun : monstres, puis les boss
                 self.bosses.run_due()
                 self.do_boosters()
                 self.gather(self.quests.next_slot() or slot)
