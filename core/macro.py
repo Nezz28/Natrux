@@ -1615,12 +1615,20 @@ class Engine(threading.Thread):
                     self.log("[!] Slow capture: cannon and hive detection will be less accurate.")
         else:
             self.log("No screen detection: blind mode (fixed timings).")
+        if self.vision.available():
+            # fenêtre d'amulette laissée ouverte avant le lancement (le jeu la remontre en
+            # rejoignant) : au démarrage, on garde toujours l'ancienne
+            machines.amulet_prompt(self, "keep")
         if self.cfg.get("auto_claim_hive", True) and self.vision.available():
             self.set_phase("Checking your hive")
             if not self.has_hive():
                 self.log("You don't have a hive yet: claiming one.")
                 if not self.claim_hive():
                     return
+                for _ in range(6):                  # elle réapparaît souvent juste après la ruche
+                    if machines.amulet_prompt(self, "keep"):
+                        break
+                    self.wait(0.5)
         self.sample_honey()
         if self.bag_enabled():
             threading.Thread(target=self._bag_monitor, daemon=True).start()
@@ -1628,7 +1636,9 @@ class Engine(threading.Thread):
         while True:
             for slot in slots:
                 if self.vision.available():
-                    machines.amulet_prompt(self)    # fenêtre d'amulette restée ouverte (reconnexion…)
+                    # fenêtre d'amulette restée ouverte (reconnexion…) : Keep Old, sauf si on
+                    # l'a laissée exprès au joueur (réglage « I choose » / « Best one » pas sûr)
+                    machines.amulet_prompt(self, "keep")
                 self.night.run()                    # nuit : Night Memory Match, Vicious Bee
                 if self.bosses.mondo_due():
                     self.bosses.mondo()

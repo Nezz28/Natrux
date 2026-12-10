@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An amulet window already on screen when the macro starts (or after claiming the hive) gets
+  Keep Old.
 - Feeding gives only what the quest still needs: Natrux reads the bar (« 12/30 » → feeds 18)
   instead of Natro's 100. If it can't read the bar, or the box doesn't show the right number, it
   feeds nothing.
