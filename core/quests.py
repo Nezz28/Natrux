@@ -403,8 +403,31 @@ class QuestManager:
         self.e.save_cfg()
 
     # ------------------------------------------------------------ PNJ
-    def talk(self, giver):
-        """nm_gotoQuestgiver : reset, trajet gtq, E puis clics dans le dialogue."""
+    def _dialog(self):
+        """E devant le PNJ, puis clique tout le dialogue. False si pas de bouton E à l'écran."""
+        for _ in range(2):
+            self.e.wait(0.5)
+            f = self.frame()
+            if not self.e.vision.e_button_high(f):
+                continue
+            self.e.tap("interact", 0.1)
+            self.e.wait(2)
+            for _ in range(500):
+                f = self.frame()
+                H, W = f.shape[:2]
+                pos = find(self.sub(f, W // 2 - 50, 2 * H // 3, 100, H // 3), _t("dialog"), 10, last=True)
+                if pos is None:
+                    break
+                self.e.click_at(W // 2, 2 * H // 3 + pos[1] - 15)
+                self.e.wait(0.15)
+            self.e.mouse_move(350, self.oy(f) + 100)
+            return True
+        return False
+
+    def talk(self, giver, again=False):
+        """nm_gotoQuestgiver : reset, trajet gtq, E puis clics dans le dialogue. Avec again=True
+        (quête rendue), on lui reparle tout de suite : la 1re fois il donne les récompenses,
+        la 2e il donne la quête suivante."""
         name = GIVERS[giver][0]
         if self.menu_open:
             self.close_questlog()
@@ -412,26 +435,24 @@ class QuestManager:
             self.e.reset_character(convert=True)
             self.e.set_phase(f"Quest: going to {name}")
             self.e.run_script("gtq", GIVERS[giver][2])
-            for _ in range(2):
-                self.e.wait(0.5)
-                f = self.frame()
-                if not self.e.vision.e_button_high(f):
-                    continue
-                self.e.tap("interact", 0.1)
-                self.e.wait(2)
-                for _ in range(500):
-                    f = self.frame()
-                    H, W = f.shape[:2]
-                    pos = find(self.sub(f, W // 2 - 50, 2 * H // 3, 100, H // 3), _t("dialog"), 10, last=True)
-                    if pos is None:
-                        break
-                    self.e.click_at(W // 2, 2 * H // 3 + pos[1] - 15)
-                    self.e.wait(0.15)
-                self.e.mouse_move(350, self.oy(f) + 100)
+            if self._dialog():
                 self.e.log(f"Talked to {name}.")
+                if again:
+                    self.e.wait(1)
+                    if self._dialog():
+                        self.e.log(f"Talked to {name} again for the next quest.")
                 return True
         self.e.log(f"[!] Couldn't reach {name} (no E prompt).")
         return False
+
+    def take_new(self, giver):
+        """Rien dans le journal après avoir rendu la quête : on retourne prendre la suivante."""
+        name = GIVERS[giver][0]
+        self.e.log(f"{name}: no new quest yet, going back to get it.")
+        if not self.talk(giver):
+            return None
+        prog = self.read(giver)
+        return None if prog == UNREADABLE else prog
 
     # ------------------------------------------------------------ décision
     def plan(self, giver, prog):
@@ -493,15 +514,18 @@ class QuestManager:
                 return ("done", None)
             if prog is not None:
                 self.e.log(f"{name}: “{prog['name'] or 'quest'}” complete, handing it in.")
-            if self.talk(giver):
+            handed_in = prog is not None
+            if self.talk(giver, again=handed_in):
                 if giver == "black":
                     q["last"] = time.time()
-                if prog is not None:
+                if handed_in:
                     self.cfg["quests_done"] = int(self.cfg.get("quests_done", 0)) + 1
                     self.e.stats.quests += 1
                 prog = self.read(giver)
                 if prog == UNREADABLE:
                     prog = None
+                if prog is None and handed_in and giver != "black":
+                    prog = self.take_new(giver)
                 if prog is not None:
                     self.e.log(f"{name}: new quest “{prog['name'] or '(name not read)'}”.")
         self.show(giver, prog)

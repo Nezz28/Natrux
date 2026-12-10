@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Quests: after handing in a finished quest, Natrux talks to the bear again right away to take the
+  next one, and goes back for it if the quest log is still empty.
 - Gather page fits in the window, no more scrolling: field settings on 3 columns, Bag and
   Honey / hour stacked on the left, and a bigger window makes the live game view bigger.
 - Pictures on every page: the page titles, the title of every card (Hive, Quests, Settings…)
