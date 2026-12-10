@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Live game view (Gather): the LIVE / resolution tags and the bottom bar are drawn into the game
+  picture, so there are no more black boxes around them.
 - Amulets: Natrux always clicks Keep Old after the Ant Challenge, King Beetle and Stump Snail
   (Shell; like Natro, the Shell window also tells it the snail is dead). It clicks Keep Old until
   the window is really gone, and checks for a window left open (after a reconnect, too). The Keep Old button is now found at Sober's bigger UI size too, or by reading its text
