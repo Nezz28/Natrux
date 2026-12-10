@@ -213,20 +213,56 @@ def _by_id(asset_id):
     return square
 
 
+# Autres noms acceptés pour tes images (nom de fichier sans espaces ni majuscules)
+# Sans image à son nom, ces éléments prennent ton image de…
+SAME_PICTURE = {"Honey Dispenser": "Honey", "Honeystorm": "Honey", "honey": "Honey",
+                "Royal Jelly Dispenser": "Royal Jelly"}
+
+IMAGE_ALIASES = {
+    "bag": ["backpack"], "Bag": ["backpack"], "Extreme Memory Match": ["extremememory"],
+    "Mega Memory Match": ["megamemory"], "Normal Memory Match": ["normalmemory", "memorymatch"],
+    "Winter Memory Match": ["wintermemory"], "Night Memory Match": ["nightmemory"],
+    "Robo Bear Party De-Level": ["robobeardaparty", "robobearparty", "robobear"],
+    "Honey Wreath": ["wreath"], "Rhino Beetles": ["rhino"],
+}
+
+
+_NOISE = ("hivesticker", "nectar", "icon", "bss")
+
+
+def _norm(text):
+    return "".join(ch for ch in text.lower() if ch.isalnum())
+
+
+def _core(text):
+    """Nom sans les mots en trop des fichiers du wiki (« Hivesticker_comforting_nectar_icon »)."""
+    t = _norm(text)
+    for w in _NOISE:
+        t = t.replace(w, "")
+    return t
+
+
 def _find_image(folder, name):
-    """Image de `folder` dont le nom (sans extension) correspond à `name`, en acceptant
-    espaces, « _ », « - » ou rien entre les mots, majuscules ou non."""
+    """Image de `folder` dont le nom correspond à `name`, sans tenir compte des espaces, « _ »,
+    « - », majuscules ni du pluriel (Ladybug.png va pour « Ladybugs »)."""
     if not os.path.isdir(folder):
         return None
-    base = name.lower()
-    want = {base, base.replace(" ", "_"), base.replace(" ", "-"), base.replace(" ", "")}
-    for fname in os.listdir(folder):
+    base = _norm(name)
+    want = {base, base.rstrip("s"), _core(name)} | {_norm(a) for a in IMAGE_ALIASES.get(name, [])}
+    want.discard("")
+    for fname in sorted(os.listdir(folder)):
         stem, ext = os.path.splitext(fname)
-        if stem.lower() in want and ext.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+        if fname.startswith(".") or ext.lower() in (".txt", ".md", ".zip", ".json"):
+            continue                                  # (extension mal tapée, ex. .ong : acceptée)
+        st = _norm(stem)
+        if st in want or st.rstrip("s") in want or _core(stem) in want:
             try:
                 img = Image.open(os.path.join(folder, fname)).convert("RGBA")
             except OSError:
                 return None
+            bbox = img.getchannel("A").getbbox()          # enlève le vide autour
+            if bbox:
+                img = img.crop(bbox)
             side = max(img.size)
             square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
             square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
@@ -332,6 +368,8 @@ def game_icon(name, size=40):
     key = (name, size)
     if key not in _GAME_CACHE:
         img = _find_image(GAME_DIR, name)
+        if img is None and name in SAME_PICTURE:          # ex. ton Honey.png pour le Honey Dispenser
+            img = _find_image(GAME_DIR, SAME_PICTURE[name])
         if img is None and name in ASSET_IDS:
             img = _by_id(ASSET_IDS[name])
         if img is None and name in DRAWN:
