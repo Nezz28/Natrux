@@ -1468,7 +1468,7 @@ class App:
     def _bosses_card(self, page):
         card = Card(page, "Bosses", (
             "Like Natro. The macro finds bosses by their health bar, so this needs screen detection. "
-            "New amulets (King Beetle, Shell) are never taken: it always picks Keep Old."))
+            "New amulets (King Beetle, Stump Snail shell) are never taken: it always picks Keep Old."))
         card.pack(fill="x", padx=12, pady=6)
         body = card.body
         mondo = ctk.CTkFrame(body, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)

@@ -101,7 +101,7 @@ _amulet_ocr_t = [0.0]
 KEEP_SCALES = (1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.75, 1.9, 2.0)   # interface plus grande sous Sober
 
 
-def _find_keep(e, f, W, H, ocr=True):
+def _find_keep(e, f, W, H, ocr=True, force=False):
     """Bouton « Keep Old » de la fenêtre des amulettes. L'image de Natro d'abord (à plusieurs
     tailles : sous Sober l'interface est plus grande), sinon le texte lu par tesseract."""
     from .vision import find_any_scale
@@ -114,7 +114,7 @@ def _find_keep(e, f, W, H, ocr=True):
     if pos is not None:
         return (x0 + pos[0], pos[1]), (14, 14)
     from . import report
-    if not ocr or not report.ocr_available() or time.time() - _amulet_ocr_t[0] < 4:
+    if not ocr or not report.ocr_available() or (not force and time.time() - _amulet_ocr_t[0] < 4):
         return None
     _amulet_ocr_t[0] = time.time()
     from PIL import Image
@@ -149,17 +149,25 @@ def amulet_prompt(e, decision="keep", kind=""):
                 break
         return True
     e.log(f"Keeping the old {kind} amulet.".replace("  ", " "))
-    for _ in range(10):
-        click(e, px + dx, py + dy, 0.2)
+    if hasattr(e, "debug_shot"):
+        e.debug_shot("amulet")              # ce que Natrux a vu (pour vérifier le bouton)
+    for _ in range(8):
+        # Roblox ne prend le clic que si la souris a bougé au-dessus du bouton juste avant
+        e.mouse_move(px + dx - 3, py + dy)
+        e.wait(0.1)
+        click(e, px + dx, py + dy, 0.25)
         e.mouse_move(350, oy + 100)
-        e.wait(0.4)
+        e.wait(0.6)
         f, W, H, _ = geo(e)
         if f is None:
-            break
-        hit = _find_keep(e, f, W, H, ocr=False)
+            return True
+        hit = _find_keep(e, f, W, H, force=True)
         if hit is None:
-            break
+            return True
         (px, py), (dx, dy) = hit
+    e.log(f"[!] The {kind} amulet window is still open: click Keep Old yourself.".replace("  ", " "))
+    if hasattr(e, "debug_shot"):
+        e.debug_shot("amulet_stuck")
     return True
 
 

@@ -276,7 +276,7 @@ NATRO_ICONS = {
     "Wealth Clock": "statmonitor/pBMclock", "Mondo Chick": "statmonitor/pBMmondo",
     "Haste": "statmonitor/pBMhaste", "Focus": "statmonitor/pBMfocus",
     "Ant Pass": "gui/hBitmapsSBT__AntPass", "King Beetle": "gui/kingbeetleamu",
-    "Coconut Crab": "gui/supremeshellamu", "Field dice": "gui/hBitmapsSBT__FieldDice",
+    "Coconut Crab": "files/ptimers/fields/coconut", "Field dice": "gui/hBitmapsSBT__FieldDice",
     "Glitter": "gui/hBitmapsSBT__Glitter", "Free field booster": "statmonitor/pBMboost",
     "Sticker Stack": "statmonitor/pBMblessing", "Bag": "statmonitor/pBMbloat",
     "Honey Wreath": "statmonitor/pBMfestivemark", 

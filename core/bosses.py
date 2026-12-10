@@ -10,6 +10,7 @@ import time
 
 from . import webhook
 from .inputs import BTN_LEFT
+from . import machines
 from .vision import find_any_scale, health_bars
 
 # (id, nom, temps de réapparition en secondes)
@@ -106,9 +107,11 @@ class BossManager:
             if self.due(bid):
                 getattr(self, bid)()
 
+    def vision_ok(self):
+        return self.e.vision.available()
+
     def keep_amulet(self, kind):
-        """Nouvelle amulette (King Beetle, Shell) : on garde toujours l'ancienne (Keep Old)."""
-        from . import machines
+        """Nouvelle amulette (King Beetle, Shell du Stump Snail) : on garde toujours l'ancienne (Keep Old)."""
         for _ in range(6):                      # la fenêtre peut mettre un peu à venir
             if machines.amulet_prompt(self.e, "keep", kind):
                 return True
@@ -230,12 +233,17 @@ class BossManager:
                     elif time.monotonic() - seen > 45:
                         dead = True
                         break
+                    # comme Natro : la fenêtre de l'amulette Shell = escargot mort → Keep Old
+                    if self.vision_ok() and machines.amulet_prompt(e, "keep", "Shell"):
+                        dead = True
+                        break
                 if mins and time.monotonic() - start > mins * 60:
                     break
         finally:
             e.stop_autoclick()
             self.rot("rot_down", 2)
         if dead:
+            self.keep_amulet("Shell")
             self.killed(name, "stump_snail")
         else:
             e.log(f"{name}: time limit reached, coming back in 30 min.")
@@ -259,11 +267,9 @@ class BossManager:
             e.set_phase(f"{name}: fighting")
             result = self._crab_fight()
             if result == "dead":
-                self.keep_amulet("Shell")
                 e.set_phase(f"{name}: looting")
                 for d in ("right", "left") * 3:
                     self.loot(9, 4, d)
-                self.keep_amulet("Shell")
                 self.killed(name, "coco_crab")
                 return
             if result == "timeout":
