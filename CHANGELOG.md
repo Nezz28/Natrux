@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Messages for every Natrux user: `tools/notify.py "Title" "Message"` adds one to `notices.json`;
+  after a push, every Natrux shows it once (window + log) within 5 minutes or at its next start.
 - An amulet window already on screen when the macro starts (or after claiming the hive) gets
   Keep Old.
 - Feeding gives only what the quest still needs: Natrux reads the bar (« 12/30 » → feeds 18)

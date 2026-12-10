@@ -50,6 +50,17 @@ You can also save your setup first: Settings → General → **Export settings�
 
 With a ZIP: download the new release and copy your old `settings/` and `paths/` folders into it.
 
+### Messages from the developer
+
+Natrux (installed with `git clone`) checks GitHub when it opens and every 5 minutes. If the
+developer posted a message in `notices.json`, it shows up once in a window and in the log. Nothing
+is sent from your PC: Natrux only reads that file. To post one (maintainer):
+
+```bash
+python3 tools/notify.py "Title" "Message"        # add --warning for an important one, --days 3 to expire
+git add notices.json && git commit -m "Message for Natrux users" && git push
+```
+
 ## Roblox settings (same as for Natro)
 
 - Camera mode: **Classic**, movement mode: **Default (keyboard)**.
