@@ -151,41 +151,50 @@ def type_number(e, n, shift=False):
             e.kb.up(sh)
 
 
+def _desktop_layout():
+    """Disposition du clavier du bureau (« fr », « us »…) : KDE (kxkbrc) puis localectl."""
+    import os
+    import subprocess
+    try:
+        with open(os.path.expanduser("~/.config/kxkbrc")) as fh:
+            for line in fh:
+                if line.startswith("LayoutList="):
+                    lay = line.split("=", 1)[1].split(",")[0].strip()
+                    if lay:
+                        return lay
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["localectl", "status"], capture_output=True, text=True, timeout=5).stdout
+        for line in out.splitlines():
+            if "X11 Layout" in line or "VC Keymap" in line:
+                lay = line.split(":", 1)[1].split(",")[0].strip()
+                if lay and lay != "n/a":
+                    return lay
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return ""
+
+
 def digits_need_shift(e):
-    """Faut-il Maj pour taper un chiffre ? On demande au clavier du jeu ce que donne la touche 1 :
-    « 1 » (QWERTY) ou « & » (AZERTY). Retenu dans les réglages."""
-    if "digits_shift" in e.cfg:
-        return bool(e.cfg["digits_shift"])
-    need = None
-    d = getattr(e.kb, "d", None)                          # mode arrière-plan : clavier de gamescope
-    if d is not None:
-        try:
-            from Xlib import XK
-            need = d.keycode_to_keysym(code_of("KEY_1") + 8, 0) != XK.string_to_keysym("1")
-        except Exception:  # noqa: BLE001
-            need = None
-    if need is None:                                      # sinon : disposition du bureau
-        import os
-        import subprocess
-        layout = ""
-        try:
-            with open(os.path.expanduser("~/.config/kxkbrc")) as fh:
-                for line in fh:
-                    if line.startswith("LayoutList="):
-                        layout = line.split("=", 1)[1].split(",")[0].strip()
-        except OSError:
-            pass
-        if not layout:
+    """Faut-il Maj pour taper un chiffre ? Le jeu (Sober) suit la disposition de TON clavier, même
+    dans l'écran de gamescope : AZERTY (fr, be) → oui. Réglage « digits_shift_v2 » (Settings)."""
+    mode = e.cfg.get("digits_shift_v2", "auto")
+    if mode in ("yes", "no"):
+        return mode == "yes"
+    lay = _desktop_layout().lower()
+    need = lay.startswith(("fr", "be"))
+    if not lay:                                           # inconnu : clavier de l'écran du jeu
+        d = getattr(e.kb, "d", None)
+        if d is not None:
             try:
-                out = subprocess.run(["localectl", "status"], capture_output=True, text=True, timeout=5).stdout
-                for line in out.splitlines():
-                    if "X11 Layout" in line:
-                        layout = line.split(":", 1)[1].split(",")[0].strip()
-            except (OSError, subprocess.TimeoutExpired):
+                from Xlib import XK
+                need = d.keycode_to_keysym(code_of("KEY_1") + 8, 0) != XK.string_to_keysym("1")
+            except Exception:  # noqa: BLE001
                 pass
-        need = layout in ("fr", "be")                     # AZERTY
-    e.cfg["digits_shift"] = need
-    e.log("Digits are typed with Shift (AZERTY keyboard)." if need else "Digits are typed without Shift.")
+    if not getattr(e, "_digits_logged", False):
+        e._digits_logged = True
+        e.log(f"Keyboard layout “{lay or '?'}”: digits typed " + ("with Shift." if need else "without Shift."))
     return need
 
 
@@ -230,11 +239,10 @@ def enter_amount(e, x, y, n):
         e.wait(0.03)
     type_number(e, n, shift)
     e.wait(0.4)
+    if hasattr(e, "debug_shot"):
+        e.debug_shot("feed_amount")              # la fenêtre Feed avec le nombre tapé
     reads = _read_box(e, x, y)
     if reads and str(n) not in reads:
-        if hasattr(e, "debug_shot"):
-            e.debug_shot("feed_amount")
-        e.cfg["digits_shift"] = not shift            # la prochaine fois, l'autre façon
         return False, "/".join(sorted(reads))
     return True, str(n) if reads else ""
 

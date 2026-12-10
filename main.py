@@ -2136,6 +2136,14 @@ class App:
                           border_color=BORDER, command=lambda a=action: self.detect_key(a)).pack(side="right")
         small_button(keys.body, "Test movement (F8)", self.arm_move_test, primary=True,
                      width=230).grid(row=99, column=0, columnspan=2, sticky="w", padx=4, pady=(12, 0))
+        # chiffres tapés dans le jeu (quantité à donner aux abeilles) : Maj sur un clavier AZERTY
+        row = ctk.CTkFrame(keys.body, fg_color="transparent")
+        row.grid(row=100, column=0, columnspan=4, sticky="w", padx=4, pady=(12, 0))
+        self.cfg.setdefault("digits_shift_v2", "auto")
+        label(row, "Typing numbers", 12).pack(side="left", padx=(0, 8))
+        self.segmented(row, self.cfg, "digits_shift_v2", ["auto", "yes", "no"],
+                       labels={"auto": "Auto", "yes": "With Shift (AZERTY)", "no": "Without Shift"}
+                       ).pack(side="left")
 
     def reshare_screen(self):
         """Redemande le partage d'écran PipeWire (pour choisir un autre écran)."""
