@@ -1697,6 +1697,7 @@ class App:
         for title, make in [
             ("Max time per trip (min)", lambda m: self.stepper(m, self.cfg, "quest_gather_mins", 1, 60)),
             ("Return", lambda m: self.segmented(m, self.cfg, "quest_return", ["Walk", "Reset"])),
+            ("Give up a field after (min)", lambda m: self.stepper(m, self.cfg, "quest_giveup_min", 0, 240, 5)),
         ]:
             cell = ctk.CTkFrame(row, fg_color="transparent")
             cell.pack(side="left", padx=(0, 26))
@@ -1706,7 +1707,9 @@ class App:
                     "Leave the quest log open while gathering and go back as soon as it's complete"
                     ).pack(anchor="w", pady=(12, 0))
         label(opts.body, "Monster objectives: the macro gathers in that monster's field so your bees fight it. "
-                         "Not supported yet: feeding bees and the Ant Challenge (those quests wait).",
+                         "Give up: when a field takes longer than that in total (things that spawn at "
+                         "random, like petals), the macro leaves it for 2 h and goes back to your fields. "
+                         "0 = never.",
               11, justify="left", wraplength=760).pack(anchor="w", pady=(12, 0))
         self._refresh_quests()
 

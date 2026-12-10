@@ -470,9 +470,14 @@ class QuestManager:
                 if time.time() - self._fed.get(key, 0) > 600:      # pas plus d'un essai / 10 min
                     self._fed[key] = time.time()
                     return ("feed", where)
+        giveup = self.cfg.setdefault("quest_giveup", {})
+        for key in [k for k in giveup if k.startswith(giver + "|") and k.split("|")[1] != prog.get("name")]:
+            giveup.pop(key)                         # quête suivante : on oublie les abandons
         for n, action, where, _ in todo:            # d'abord la récolte, dans l'ordre de Natro
             if action != "Collect":
                 continue
+            if giveup.get(f"{giver}|{prog.get('name')}|{n}", {}).get("skip_until", 0) > time.time():
+                continue                            # trop long (pétales au hasard…) : abandonné un moment
             w = where.lower()
             if w == "any":
                 return ("any", None)
@@ -553,7 +558,7 @@ class QuestManager:
         if not getattr(self.e.kb, "pointer", None):
             self.e.warn_once("questpointer", "Quests need the virtual pointer (run install.sh again).")
             return None
-        field, watch = None, None
+        field, watch, keys = None, None, []
         try:
             for giver in givers:
                 kind, arg = self.check(giver)
@@ -571,6 +576,8 @@ class QuestManager:
                 if kind == "field":
                     field = arg
                     watch = self._watch_steps(giver, field)
+                    keys = [f"{giver}|{self.last_prog[giver]['name']}|{n}"
+                            for n in (watch or {}).get("steps", [])]
                     break
                 if kind == "any":
                     break                          # la récolte normale fait avancer la quête
@@ -588,6 +595,7 @@ class QuestManager:
         slot["gather_minutes"] = int(self.cfg.get("quest_gather_mins", 5))
         slot["return_type"] = self.cfg.get("quest_return", "Walk")
         slot["quest"] = True
+        slot["quest_keys"] = keys
         if watch and self.cfg.get("quest_watch", True):
             slot["quest_watch"] = watch
         self.e.log(f"Quest: gathering in {field}.")
@@ -623,6 +631,30 @@ class QuestManager:
             rgb = f[y, BAR_INSET + 10, :3]
             out[n] = "todo" if _near(rgb, INCOMPLETE) else "unknown" if _near(rgb, NEUTRAL) else "done"
         return out
+
+    def note_time(self, slot, seconds, done):
+        """Temps passé dans le champ pour ces barres. Au-delà du réglage « Give up after », on laisse
+        tomber ce champ 2 h (objets qui apparaissent au hasard, comme les pétales) : la macro
+        reprend ses champs normaux, et la quête avance quand même si elle peut."""
+        limit = float(self.cfg.get("quest_giveup_min", 30)) * 60
+        giveup = self.cfg.setdefault("quest_giveup", {})
+        for key in slot.get("quest_keys", []):
+            if done:
+                giveup.pop(key, None)
+                continue
+            g = giveup.setdefault(key, {"spent": 0, "skip_until": 0})
+            g["spent"] = g.get("spent", 0) + seconds
+            if limit and g["spent"] >= limit:
+                g["spent"] = 0
+                g["skip_until"] = time.time() + 2 * 3600
+                giver, name, _n = key.split("|")
+                msg = (f"Quest “{name}”: {slot['field']} is taking more than "
+                       f"{int(limit // 60)} min, giving up on it for 2 h (back to your fields).")
+                self.e.log(msg)
+                try:
+                    self.e.wh_status(msg)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def watch_start(self, slot):
         """Ouvre le journal sur la quête et le laisse ouvert pendant la récolte."""

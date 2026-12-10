@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Quests: « Give up a field after (min) » (30 by default). When a quest field takes longer than that
+  in total (things that spawn at random, like petals), Natrux leaves it for 2 h, goes back to your
+  fields and tells you on Discord. It starts over with the next quest.
+- Fewer resets, like Natro's HiveConfirmed: once Natrux knows it's in front of its hive (walk back
+  found « Make Honey », or a reset worked), the next reset is skipped until it leaves the hive.
+- Facing away from the hives after a reset works better with a decorated hive (the detailed log
+  shows the hive wall scores).
 - Quests: Feed objectives (e.g. Bucko's « Feed Blueberries »), like Natro's nm_Feed: inventory,
   drag the item onto a bee, type 100, Feed.
 - The pictures in `assets/game/` are now published with Natrux.

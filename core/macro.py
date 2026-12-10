@@ -64,6 +64,10 @@ class Engine(threading.Thread):
         self.input_delay = 10            # ms entre deux touches (SendInput)
         self.shift_locked = False
         self.hive_down = False
+        # comme HiveConfirmed dans Natro : on sait qu'on est devant sa ruche (après un reset
+        # réussi ou un retour à pied qui a trouvé « Make Honey »). Tant que c'est vrai, un reset
+        # ne sert à rien : on le saute. Tout trajet (run_script / play_path) le remet à faux.
+        self.hive_confirmed = False
         self.convert_gather_flag = False
         self.last_balloon = 0
         self.warned = set()
@@ -601,6 +605,7 @@ class Engine(threading.Thread):
         ctx = natro.NatroCtx(self, self.natro_vars(extra))
         t0 = self.clock
         if kind != "pattern":
+            self.hive_confirmed = False
             self.dlog(f"Path {kind}-{name}: start (speed {float(self.cfg['move_speed']):g})")
         prev_path, self._in_path = getattr(self, "_in_path", None), (None if kind == "pattern" else name)
         try:
@@ -627,6 +632,7 @@ class Engine(threading.Thread):
         data = C.load_path(name)
         if not data:
             return False
+        self.hive_confirmed = False
         start = self.clock
         pressed = set()
         try:
@@ -730,8 +736,13 @@ class Engine(threading.Thread):
             f = self.frame()
             scores.append(self.vision.honeycomb(f) if f is not None else 0.0)
             self.send_keys(f"{{{self.k('rot_right')}}}")
-        best = max(range(8), key=lambda i: scores[i])
-        if scores[best] < 0.06 or scores[best] < 2 * sorted(scores)[len(scores) // 2]:
+        # lissé avec les voisins : face au mur de ruches, le jaune est au plus fort ET entouré de
+        # jaune (une ruche décorée, d'une autre couleur, ne fausse plus le résultat)
+        smooth = [scores[i - 1] / 2 + scores[i] + scores[(i + 1) % 8] / 2 for i in range(8)]
+        best = max(range(8), key=lambda i: smooth[i])
+        self.dlog("Hive wall: " + " ".join(f"{s:.0%}" for s in scores))
+        flat = max(scores) - min(scores) < 0.05
+        if scores[best] < 0.06 or flat:
             self.log(f"Hive wall not clear enough (best {scores[best]:.0%}), trying Natro's method.")
             return False
         turn = (best + 4) % 8                    # après 8 crans on est revenu au départ
@@ -846,10 +857,16 @@ class Engine(threading.Thread):
         return False
 
     # =============================================================== reset
-    def reset_character(self, convert=True):
-        """nm_Reset : Échap + R + Entrée, attente, orientation de la caméra (+ conversion)."""
+    def reset_character(self, convert=True, force=False):
+        """nm_Reset : Échap + R + Entrée, attente, orientation de la caméra (+ conversion).
+        Comme Natro : rien à faire si on est déjà devant sa ruche (hive_confirmed)."""
         self.set_shift_lock(False)
         self.kb.release_all()
+        if self.hive_confirmed and not force:
+            self.dlog("Already at the hive: no reset needed.")
+            if convert:
+                self.convert()
+            return
         for attempt in range(3):
             self.log("Resetting character.")
             self.press_reset()
@@ -876,6 +893,7 @@ class Engine(threading.Thread):
                 break
             self.log("Hive not detected after the reset, trying again.")
             self.debug_shot("hive")
+        self.hive_confirmed = True
         if convert:
             self.convert()
 
@@ -1194,6 +1212,8 @@ class Engine(threading.Thread):
         self.log(f"Gathering finished ({reason}).")
         spent = self.clock - getattr(self, "_gather_t0", self.clock)
         self.stats.field_time[field] = self.stats.field_time.get(field, 0) + spent
+        if slot.get("quest_keys"):
+            self.quests.note_time(slot, spent, reason == "Quest objective complete")
         self.wh_status(f"Gathering: Ended\nTime {int(spent) // 60:02d}:{int(spent) % 60:02d} · {reason} · "
                        f"Return: {slot.get('return_type', 'Walk')}", webhook.GREEN)
         self.record_start("walkback", 120)         # fin du motif + retour à la ruche
@@ -1321,6 +1341,7 @@ class Engine(threading.Thread):
                 self.wait(0.5)
                 f = self.frame()
                 if f is not None and self.vision.confirm_at_hive(f):
+                    self.hive_confirmed = True      # nm_findHiveSlot : HiveConfirmed := 1
                     self.convert()
                     return True
                 self.nm_walk(1.5, "right")
@@ -1334,7 +1355,7 @@ class Engine(threading.Thread):
                 self.log("(saved where the walk back ended: settings/debug_walkback.png)")
             except Exception:  # noqa: BLE001
                 pass
-        self.reset_character(convert=True)
+        self.reset_character(convert=True, force=True)
 
     # =============================================================== conversion
     def convert(self, blind=None):
