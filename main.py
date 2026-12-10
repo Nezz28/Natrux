@@ -184,6 +184,10 @@ def round_image(img, size, radius=None):
     return img.resize((size, size), Image.LANCZOS)
 
 
+BAG_RING = 72          # taille de l'anneau du sac (page Gather)
+HONEY_BARS_H = 34      # hauteur des barres du miel par heure
+
+
 def ring_image(pct, size=150, width=12):
     """Anneau de remplissage du sac (rendu en 4x)."""
     s = size * 4
@@ -694,7 +698,7 @@ class App:
         self.content.grid_rowconfigure(0, weight=1)
         self.content.grid_columnconfigure(0, weight=1)
         for key, _, _ in self.PAGES:
-            if key == "settings":
+            if key in ("settings", "gather"):           # Gather tient dans la fenêtre : pas de défilement
                 frame = ctk.CTkFrame(self.content, fg_color="transparent")
             else:
                 frame = self.scroll_frame(self.content)
@@ -853,26 +857,31 @@ class App:
         slots = self.cfg["field_slots"]
         self.sel_slot = next((i for i, sl in enumerate(slots) if sl.get("enabled")), 0)
         rows = []
-        for weights in ((5, 7), (3, 3, 6)):          # largeurs des tuiles, sur 12
+        for weights in ((5, 7), (3, 9)):             # largeurs des tuiles, sur 12 (tout tient sans défiler)
             r = ctk.CTkFrame(page, fg_color="transparent")
-            r.pack(fill="x")
+            if rows:
+                r.pack(fill="x", padx=(6, 6), pady=(0, 6))
+            else:                                    # la 1re rangée (vue du jeu) prend la hauteur en plus
+                r.pack(fill="both", expand=True, padx=(6, 6), pady=(6, 0))
             for c, w in enumerate(weights):
                 r.grid_columnconfigure(c, weight=w, uniform=f"row{len(rows)}")
             r.grid_rowconfigure(0, weight=1)
             rows.append(r)
-        g = dict(padx=7, pady=7, sticky="nsew")
+        g = dict(padx=7, pady=5, sticky="nsew")
 
-        def tile(row, col, span, color=None):
+        def tile(row, col, span, color=None, master=None):
             color = color or CARD
-            t = ctk.CTkFrame(rows[row], fg_color=color, corner_radius=R_TILE, border_width=1, border_color=BORDER)
-            t.grid(row=0, column=col, **g)
+            t = ctk.CTkFrame(master or rows[row], fg_color=color, corner_radius=R_TILE, border_width=1,
+                             border_color=BORDER)
+            if master is None:
+                t.grid(row=0, column=col, **g)
             return t
 
         # -- champs
         self.fields_tile = tile(0, 0, 5)
         # -- vue du jeu
         live = tile(0, 1, 7, LIVE_BG)
-        live.configure(height=300)
+        live.configure(height=196)
         self.live_tile = live
         self.live_placeholder = label(live, "The live game view shows here in background mode\n"
                                             "(Settings → Background).", 13, MUTED, justify="center")
@@ -902,49 +911,54 @@ class App:
                      ).pack(side="right", padx=8)
         small_button(bar, "Pop out", self.open_viewer, width=80, bg=CARD_2).pack(side="right")
 
-        # -- sac
-        bag = tile(1, 0, 3)
+        # -- sac et miel par heure, l'un sur l'autre
+        side = ctk.CTkFrame(rows[1], fg_color="transparent")
+        side.grid(row=0, column=0, sticky="nsew", padx=7, pady=5)
+        bag = tile(1, 0, 3, master=side)
+        bag.pack(fill="x", pady=(0, 6))
         self._tile_head(bag, "Bag", "bag")
-        self._bag_img = ctk.CTkImage(ring_image(0), size=(150, 150))
-        self.bag_ring = ctk.CTkLabel(bag, image=self._bag_img, text="—", compound="center",
-                                     font=font(30, True), text_color=TEXT)
-        self.bag_ring.pack(pady=(12, 6))
+        bag_row = ctk.CTkFrame(bag, fg_color="transparent")
+        bag_row.pack(fill="x", padx=16, pady=(4, 10))
+        self._bag_img = ctk.CTkImage(ring_image(0), size=(BAG_RING, BAG_RING))
+        self.bag_ring = ctk.CTkLabel(bag_row, image=self._bag_img, text="—", compound="center",
+                                     font=font(20, True), text_color=TEXT)
+        self.bag_ring.pack(side="left")
         self.stat_bag = self.bag_ring
         self._bag_shown = None
-        self.bag_note = label(bag, "", 12)
-        self.bag_note.pack(pady=(0, 18))
+        self.bag_note = label(bag_row, "", 11, wraplength=120, justify="left")
+        self.bag_note.pack(side="left", padx=(12, 0))
 
-        # -- miel par heure
-        honey = tile(1, 1, 3)
+        honey = tile(1, 1, 3, master=side)
+        honey.pack(fill="both", expand=True)
         self._tile_head(honey, "Honey / hour", "honey")
-        self.stat_honey = label(honey, "—", 32, TEXT, True)
-        self.stat_honey.configure(font=font(30, mono=True))
+        self.stat_honey = label(honey, "—", 26, TEXT, True)
+        self.stat_honey.configure(font=font(24, mono=True))
         self.stat_honey.pack(anchor="w", padx=20)
-        self.honey_bars = tk.Canvas(honey, width=10, height=64, bg=CARD, highlightthickness=0, bd=0)
-        self.honey_bars.pack(fill="x", padx=20, pady=(8, 10))
+        self.honey_bars = tk.Canvas(honey, width=10, height=HONEY_BARS_H, bg=CARD, highlightthickness=0, bd=0)
+        self.honey_bars.pack(fill="x", padx=20, pady=(2, 4))
         self.honey_bars.bind("<Configure>", lambda e: self._draw_honey_bars(getattr(self, "_bars", None)))
         self.honey_note = label(honey, "", 11, wraplength=220, justify="left")
         self.honey_note.pack(anchor="w", padx=20)
         mini = ctk.CTkFrame(honey, fg_color="transparent")
-        mini.pack(fill="x", padx=16, pady=(4, 18), side="bottom")
+        mini.pack(fill="x", padx=16, pady=(4, 10), side="bottom")
         mini.grid_columnconfigure((0, 1), weight=1, uniform="m")
         for col, (name, attr) in enumerate([("Time", "stat_time"), ("Cycles", "stat_cycles")]):
             box = ctk.CTkFrame(mini, fg_color=CARD_2, corner_radius=12)
             box.grid(row=0, column=col, sticky="nsew", padx=4)
-            label(box, name, 11).pack(anchor="w", padx=10, pady=(6, 0))
-            w = label(box, "0:00:00" if attr == "stat_time" else "0", 15, TEXT)
-            w.configure(font=font(15, mono=True))
-            w.pack(anchor="w", padx=10, pady=(0, 6))
+            label(box, name, 11).pack(side="left", padx=(10, 6), pady=6)
+            w = label(box, "0:00:00" if attr == "stat_time" else "0", 13, TEXT)
+            w.configure(font=font(13, mono=True))
+            w.pack(side="left", pady=6)
             setattr(self, attr, w)
 
         # -- réglages du champ choisi
-        self.slot_tile = tile(1, 2, 6)
+        self.slot_tile = tile(1, 1, 9)
         self._render_gather()
         self.root.after(300, self._draw_honey_bars)
 
     def _tile_head(self, tile, text, pic):
         head = ctk.CTkFrame(tile, fg_color="transparent")
-        head.pack(anchor="w", padx=20, pady=(18, 0))
+        head.pack(anchor="w", padx=20, pady=(12, 0))
         p = self.game_pic(head, pic, 22, keep_space=False)
         if p:
             p.pack(side="left", padx=(0, 8))
@@ -961,21 +975,23 @@ class App:
         t = self.fields_tile
         for w in t.winfo_children():
             w.destroy()
-        label(t, "Gather", 36, TEXT, True).pack(anchor="w", padx=22, pady=(20, 0))
-        label(t, "Fields run in order, then loop.", 14).pack(anchor="w", padx=22, pady=(2, 12))
+        top = ctk.CTkFrame(t, fg_color="transparent")
+        top.pack(fill="x", padx=22, pady=(10, 4))
+        label(top, "Gather", 28, TEXT, True).pack(side="left")
+        label(top, "Fields run in order, then loop.", 12).pack(side="left", padx=(12, 0), pady=(10, 0))
         for i, slot in enumerate(self.cfg["field_slots"]):
             sel = i == self.sel_slot
             row = ctk.CTkFrame(t, fg_color=CARD_2 if sel else CARD, corner_radius=16)
-            row.pack(fill="x", padx=14, pady=2)
-            thumb = ctk.CTkLabel(row, text="", image=ctk.CTkImage(field_icon(slot["field"], 96), size=(40, 40)))
-            thumb.pack(side="left", padx=(8, 12), pady=6)
+            row.pack(fill="x", padx=14, pady=1)
+            thumb = ctk.CTkLabel(row, text="", image=ctk.CTkImage(field_icon(slot["field"], 96), size=(34, 34)))
+            thumb.pack(side="left", padx=(8, 12), pady=3)
             names = ctk.CTkFrame(row, fg_color="transparent")
             names.pack(side="left", fill="x", expand=True)
             on = slot.get("enabled")
-            n1 = label(names, slot["field"], 15, TEXT if on else MUTED, True, anchor="w")
+            n1 = label(names, slot["field"], 14, TEXT if on else MUTED, True, anchor="w")
             n1.pack(anchor="w")
             n2 = label(names, f"{slot['pattern']} · {slot['size']} · {slot['gather_minutes']} min" if on else "Off",
-                       12, MUTED, anchor="w")
+                       11, MUTED, anchor="w")
             n2.pack(anchor="w")
             self.switch(row, slot, "enabled", "", command=lambda: self.root.after(10, self._render_fields)
                         ).pack(side="right", padx=(0, 6))
@@ -995,7 +1011,7 @@ class App:
         i = self.sel_slot
         slot = self.cfg["field_slots"][i]
         head = ctk.CTkFrame(t, fg_color="transparent")
-        head.pack(fill="x", padx=20, pady=(16, 6))
+        head.pack(fill="x", padx=20, pady=(12, 4))
         label(head, f"Field {i + 1}", 13).pack(side="left", padx=(0, 10))
         menu = self.option(head, slot, "field", C.FIELDS, 150, command=lambda i=i: self._field_changed(i))
         menu.pack(side="left")
@@ -1005,8 +1021,8 @@ class App:
                      bg=CARD).pack(side="right")
 
         body = ctk.CTkFrame(t, fg_color="transparent")
-        body.pack(fill="x", padx=20, pady=(4, 0))
-        body.grid_columnconfigure((0, 1), weight=1, uniform="s")
+        body.pack(fill="x", padx=20, pady=(4, 8))
+        body.grid_columnconfigure((0, 1, 2), weight=1, uniform="s")
         refresh = lambda: self.root.after(10, self._render_fields)  # noqa: E731
         cells = [
             ("Pattern", lambda m: self.option(m, slot, "pattern", natro.PATTERNS, 170, command=refresh)),
@@ -1024,17 +1040,16 @@ class App:
         ]
         for n, (title, make) in enumerate(cells):
             cell = ctk.CTkFrame(body, fg_color="transparent")
-            cell.grid(row=n // 2, column=n % 2, sticky="w", padx=(0, 12), pady=(0, 10))
-            label(cell, title, 12).pack(anchor="w", pady=(0, 4))
+            cell.grid(row=n // 3, column=n % 3, sticky="w", padx=(0, 12), pady=(0, 6))
+            label(cell, title, 12).pack(anchor="w", pady=(0, 2))
             make(cell).pack(anchor="w")
-        toggles = ctk.CTkFrame(t, fg_color="transparent")
-        toggles.pack(fill="x", padx=20, pady=(4, 6))
+        # dernière ligne : à côté de « Turns », les 4 interrupteurs sur 2 colonnes
+        toggles = ctk.CTkFrame(body, fg_color="transparent")
+        toggles.grid(row=len(cells) // 3, column=1, columnspan=2, sticky="w", pady=(0, 8))
         toggles.grid_columnconfigure((0, 1), weight=1, uniform="t")
         for n, (key, text) in enumerate([("drift_comp", "Drift compensation"), ("shiftlock", "Shift lock"),
                                          ("invert_fb", "Invert fwd/back"), ("invert_lr", "Invert left/right")]):
-            self.switch(toggles, slot, key, text).grid(row=n // 2, column=n % 2, sticky="w", pady=3)
-        label(t, "Drift compensation keeps you centred on your Supreme Saturator.", 11
-              ).pack(anchor="w", padx=20, pady=(0, 16))
+            self.switch(toggles, slot, key, text).grid(row=n // 2, column=n % 2, sticky="w", padx=(0, 16), pady=2)
         self._bag_note()
 
     def _bag_note(self):
@@ -1045,7 +1060,7 @@ class App:
     def _draw_honey_bars(self, values=None):
         c = self.honey_bars
         c.delete("all")
-        w, h = max(c.winfo_width(), 100), 64
+        w, h = max(c.winfo_width(), 100), HONEY_BARS_H
         values = values or [0.3, 0.45, 0.38, 0.6, 0.52, 0.7, 0.64, 0.8, 0.72, 0.9]
         self._bars = values
         empty = not getattr(self, "_honey_real", False)
@@ -3008,7 +3023,7 @@ class App:
         if getattr(self, "_bag_shown", None) == pct or getattr(self, "bag_ring", None) is None:
             return
         self._bag_shown = pct
-        self._bag_img = ctk.CTkImage(ring_image(pct), size=(150, 150))
+        self._bag_img = ctk.CTkImage(ring_image(pct), size=(BAG_RING, BAG_RING))
         self.bag_ring.configure(image=self._bag_img)
         self.stat_bag.configure(text=f"{pct}%")
 

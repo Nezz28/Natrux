@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Gather page fits in the window, no more scrolling: field settings on 3 columns, Bag and
+  Honey / hour stacked on the left, and a bigger window makes the live game view bigger.
 - Pictures on every page: the page titles, the title of every card (Hive, Quests, Settings…)
   and the Settings menu. Natrux draws its own where Natro has none: honey (Honey/hour, Honey
   Dispenser, Honeystorm), Royal Jelly, hive, bag, settings, keys, theme, screen, paths, log,
