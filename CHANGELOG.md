@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Feeding gives only what the quest still needs: Natrux reads the bar (« 12/30 » → feeds 18)
+  instead of Natro's 100. If it can't read the bar, or the box doesn't show the right number, it
+  feeds nothing.
 - No more Update button in the top bar (updates stay in Settings → About).
 - Feeding: the amount is typed with Shift on AZERTY keyboards. Natrux reads the box with tesseract
   to check it really says 100, tries the other way if not, and remembers which one works.

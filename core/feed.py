@@ -10,7 +10,7 @@ MENU_X = {"itemmenu": 30, "questlog": 85, "beemenu": 140}
 ITEMS = {"Blueberry": "Blueberry", "Blueberries": "Blueberry", "Strawberry": "Strawberry",
          "Strawberries": "Strawberry", "Treat": "Treat", "Treats": "Treat", "Pineapple": "Pineapple",
          "Pineapples": "Pineapple", "Sunflower Seed": "SunflowerSeed", "Sunflower Seeds": "SunflowerSeed"}
-FEED_AMOUNT = 100      # comme Natro (le jeu s'arrête à ce que tu as)
+FEED_AMOUNT = 100      # Natro donne 100 ; Natrux donne ce qu'il manque à la quête (lu sur la barre)
 # nom affiché dans l'inventaire (lu par tesseract quand l'image de Natro ne colle pas, sous Sober)
 DISPLAY = {"SunflowerSeed": "Sunflower Seed"}
 
@@ -188,12 +188,13 @@ def enter_amount(e, x, y, n):
     return read
 
 
-def feed(e, food):
-    """nm_Feed(food). True si la fenêtre « Feed » a été validée."""
+def feed(e, food, amount=None):
+    """nm_Feed(food) : donne `amount` (ce qu'il manque à la quête). True si c'est validé."""
+    amount = int(amount or FEED_AMOUNT)
     item = ITEMS.get(food, food.replace(" ", ""))
     e.reset_character()
     e.set_phase(f"Feeding {food}")
-    e.log(f"Feeding {food} to a bee (quest).")
+    e.log(f"Feeding {amount} {food} to a bee (quest).")
     start = inventory_search(e, item)
     if start is None:
         e.log(f"[!] {food}: not found in the inventory.")
@@ -228,10 +229,18 @@ def feed(e, food):
     ok = False
     if feed_pos is not None:
         x, y = feed_pos
-        amount = enter_amount(e, x, y, FEED_AMOUNT)   # case du nombre
+        typed = enter_amount(e, x, y, amount)          # case du nombre
+        if typed != str(amount):
+            e.log(f"[!] The amount box shows {typed or 'nothing readable'} instead of {amount}: "
+                  "cancelling (nothing fed).")
+            e.click_at(x, y + 64)                    # Cancel (comme Natro)
+            f, W, H, oy = _geo(e)
+            e.mouse_move(350, oy + 100)
+            close_menu(e, "itemmenu")
+            return False
         e.wait(0.6)
         e.click_at(x, y)                        # Feed
-        e.log(f"Fed {food} (amount in the box: {amount or 'unknown'}).")
+        e.log(f"Fed {amount} {food}.")
         ok = True
     else:
         e.log(f"[!] Feeding {food}: the Feed window didn't open.")

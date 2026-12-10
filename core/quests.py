@@ -8,8 +8,9 @@ Comme Natro :
 
 Objectifs gérés : récolter dans un champ ou une couleur (rouge / bleu / blanc / n'importe où),
 tuer des monstres (en récoltant dans leur champ : les abeilles les attaquent), prendre un
-booster bleu / rouge. Pas encore gérés : nourrir une abeille, Ant Challenge.
+booster bleu / rouge, nourrir une abeille (juste ce qu'il manque), Ant Challenge.
 """
+import re
 import time
 
 from . import config as C
@@ -469,7 +470,14 @@ class QuestManager:
                 key = f"{giver}|{prog.get('name')}|{where}"
                 if time.time() - self._fed.get(key, 0) > 600:      # pas plus d'un essai / 10 min
                     self._fed[key] = time.time()
-                    return ("feed", where)
+                    nums = self.bar_numbers(giver, n)
+                    if nums is None:
+                        self.e.log(f"Quest: couldn't read how many {where} to feed, not feeding "
+                                   "(so nothing is wasted).")
+                        continue
+                    done, total = nums
+                    if total - done > 0:
+                        return ("feed", (where, total - done))
         giveup = self.cfg.setdefault("quest_giveup", {})
         for key in [k for k in giveup if k.startswith(giver + "|") and k.split("|")[1] != prog.get("name")]:
             giveup.pop(key)                         # quête suivante : on oublie les abandons
@@ -566,7 +574,7 @@ class QuestManager:
                     if self.menu_open:
                         self.close_questlog()
                     from .feed import feed
-                    feed(self.e, arg)
+                    feed(self.e, arg[0], arg[1])    # juste ce qu'il manque à la quête
                     kind, arg = self.check(giver)
                 if kind == "boost":
                     if self.menu_open:
@@ -631,6 +639,37 @@ class QuestManager:
             rgb = f[y, BAR_INSET + 10, :3]
             out[n] = "todo" if _near(rgb, INCOMPLETE) else "unknown" if _near(rgb, NEUTRAL) else "done"
         return out
+
+    def bar_numbers(self, giver, n):
+        """(fait, total) lus sur la barre n° n de la quête (« Feed 30 Blueberries. 12/30 »),
+        ou None. Le journal doit être ouvert sur la quête (pendant check())."""
+        from PIL import Image
+        from . import report
+        if not report.ocr_available():
+            return None
+        f = self.frame()
+        hy = self._find_header(f, giver)
+        if hy is None:
+            return None
+        H = f.shape[0]
+        gap = find(self.sub(f, 0, hy, 306, H - hy), _t("questbargap"), 5)
+        if gap is None:
+            return None
+        y0 = hy + gap[1] + BAR_SIZE * (n - 1) + BAR_GAP
+        crop = self.sub(f, BAR_INSET, y0, 290, BAR_SIZE - BAR_GAP)
+        txt = report.ocr_text(Image.fromarray(crop.clip(0, 255).astype("uint8")), 6)
+        num = r"(\d[\d,. ]*\d|\d)"
+        m = re.search(num + r"\s*/\s*" + num, txt)
+        if m:
+            done, total = (int(re.sub(r"\D", "", g)) for g in m.groups())
+        else:
+            m = re.search(r"(?:feed|give)\s+" + num, txt, re.I)
+            if not m:
+                self.e.dlog(f"Quest bar {n} unreadable: {txt!r}")
+                return None
+            done, total = 0, int(re.sub(r"\D", "", m[1]))
+        self.e.dlog(f"Quest bar {n}: {done}/{total} ({txt.strip()!r})")
+        return done, total
 
     def note_time(self, slot, seconds, done):
         """Temps passé dans le champ pour ces barres. Au-delà du réglage « Give up after », on laisse
