@@ -4,6 +4,8 @@ Mêmes temps, mêmes clics (en pixels depuis le centre du jeu, comme Natro) et m
 (natro/images/natro/…, sorties de nm_image_assets par tools/extract_natro_images.py)."""
 import time
 
+import numpy as np
+
 from .vision import find, template
 
 BLENDER_ITEMS = ["RedExtract", "BlueExtract", "Enzymes", "Oil", "Glue", "TropicalDrink", "Gumdrops",
@@ -98,31 +100,71 @@ def yes_prompts(e, limit=16):
 
 # ------------------------------------------------------------------ amulettes
 _amulet_ocr_t = [0.0]
-KEEP_SCALES = (1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.75, 1.9, 2.0)   # interface plus grande sous Sober
+
+
+def _keep_button_color(f):
+    """Fenêtre des amulettes (Keep Old / Replace) : bouton rouge avec un bouton vert juste à sa
+    droite, à la même hauteur, sous un panneau jaune. Renvoie le centre du bouton rouge ou None."""
+    H, W = f.shape[:2]
+    x0, x1 = max(W // 2 - 320, 0), min(W // 2 + 320, W)
+    y0, y1 = H // 5, int(H * 0.9)
+    a = f[y0:y1, x0:x1, :3].astype(np.int16)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    red = (r > 150) & (g < 90) & (b < 90) & (r - g > 90)
+    green = (g > 100) & (r < 90) & (b < 110) & (g - r > 50)
+    yellow = (r > 200) & (g > 160) & (b < 140) & (r - b > 90)
+    rows = np.nonzero(red.sum(1) >= 50)[0]
+    if rows.size == 0:
+        return None
+    # bandes de lignes consécutives
+    bands, start = [], rows[0]
+    for i in range(1, rows.size + 1):
+        if i == rows.size or rows[i] != rows[i - 1] + 1:
+            bands.append((start, rows[i - 1]))
+            if i < rows.size:
+                start = rows[i]
+    for ra, rb in bands:
+        if not 14 <= rb - ra + 1 <= 90:
+            continue
+        cols = np.nonzero(red[ra:rb + 1].sum(0) >= (rb - ra + 1) * 0.5)[0]
+        if cols.size < 50:
+            continue
+        ca, cb = cols[0], cols[-1]
+        if cb - ca > 320:
+            continue
+        # bouton vert à droite, mêmes lignes
+        gzone = green[ra:rb + 1, cb + 2:min(cb + 2 + (cb - ca) * 2 + 60, green.shape[1])]
+        if gzone.size == 0 or (gzone.sum(0) >= (rb - ra + 1) * 0.5).sum() < 40:
+            continue
+        # panneau jaune au-dessus
+        top = max(ra - 200, 0)
+        if yellow[top:ra, ca:cb + 1].sum() < (cb - ca) * 10:
+            continue
+        return (x0 + (ca + cb) // 2, y0 + (ra + rb) // 2)
+    return None
 
 
 def _find_keep(e, f, W, H, ocr=True, force=False):
-    """Bouton « Keep Old » de la fenêtre des amulettes. L'image de Natro d'abord (à plusieurs
-    tailles : sous Sober l'interface est plus grande), sinon le texte lu par tesseract."""
-    from .vision import find_any_scale
-    x0 = max(W // 2 - 400, 0)
-    area = e.vision.sub(f, x0, 0, 800, H)
+    """Bouton « Keep Old » de la fenêtre des amulettes : par ses couleurs (bouton rouge, bouton
+    vert à côté, panneau jaune), sinon l'image de Natro, sinon le texte lu par tesseract.
+    Renvoie ((x, y), (dx, dy)) : on clique en (x + dx, y + dy)."""
+    pos = _keep_button_color(f)
+    if pos is not None:
+        return (int(pos[0]), int(pos[1])), (0, 0)
     pos = find(e.vision.sub(f, W // 2 - 250, 0, 500, H), img("general/keep"), 2)
     if pos is not None:
         return (max(W // 2 - 250, 0) + pos[0], pos[1]), (10, 10)
-    pos = find_any_scale(area, "natro/general/keep", 40, KEEP_SCALES)
-    if pos is not None:
-        return (x0 + pos[0], pos[1]), (14, 14)
     from . import report
     if not ocr or not report.ocr_available() or (not force and time.time() - _amulet_ocr_t[0] < 4):
         return None
     _amulet_ocr_t[0] = time.time()
     from PIL import Image
+    x0 = max(W // 2 - 400, 0)
+    area = e.vision.sub(f, x0, 0, 800, H)
     words = report.ocr_words(Image.fromarray(area.clip(0, 255).astype("uint8")), 11)
     for i, (txt, x, y, w, h) in enumerate(words):
         nxt = words[i + 1][0].lower() if i + 1 < len(words) else ""
-        if txt.lower().startswith("keep") and (nxt.startswith("old") or "amulet" in " ".join(
-                t.lower() for t, *_ in words)):
+        if txt.lower().startswith("keep") and nxt.startswith("old"):
             return (x0 + x, y), (w // 2, h // 2)
     return None
 
@@ -229,7 +271,7 @@ def ant(e):
             e.kb.down(BTN_LEFT)
             got = False
             try:
-                for _ in range(300):
+                for _ in range(420):                # le défi dure ~5 min (+ marge)
                     if amulet_prompt(e, c.get("amulet", "keep"), "Ant"):
                         got = True
                         break
