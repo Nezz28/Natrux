@@ -12,15 +12,18 @@ dst = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 # bitmaps["nom"] := … et bitmaps["groupe"]["nom"] := …  (le second nom devient groupe__nom)
 pat = re.compile(r'(\w+)((?:\[(?:"[^"]+"|\d+)\])+)\s*:=\s*Gdip_BitmapFromBase64\("([^"]+)"\)')
 n = 0
-SKIP = {"gui", "webhook_gui", "perfstats", "mutator", "mutatorgui", "Styles"}   # interface de Natro
+SKIP = {"webhook_gui", "perfstats", "mutator", "mutatorgui", "Styles"}   # interface de Natro
 assets = os.path.join(src, "nm_image_assets")
 for group in sorted(os.listdir(assets)):
     if group in SKIP:
         continue
-    f = os.path.join(assets, group, "bitmaps.ahk")
-    if not os.path.isfile(f):
+    gdir = os.path.join(assets, group)
+    if not os.path.isdir(gdir):
         continue
-    text = open(f, encoding="utf-8", errors="ignore").read()
+    text = ""
+    for fname in sorted(os.listdir(gdir)):                 # bitmaps.ahk, blendershrine_bitmaps.ahk…
+        if fname.endswith(".ahk"):
+            text += open(os.path.join(gdir, fname), encoding="utf-8", errors="ignore").read() + "\n"
     for m, keys, b64 in pat.findall(text):
         parts = [k.strip('"') for k in re.findall(r'\[("[^"]+"|\d+)\]', keys)]
         name = "__".join(parts if m == "bitmaps" else [m] + parts)

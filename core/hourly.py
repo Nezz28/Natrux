@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .report import duration, fmt
 
-FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fonts")
+FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "fonts")
 
 BG = (17, 17, 19)
 PANEL = (27, 27, 31)

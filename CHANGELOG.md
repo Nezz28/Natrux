@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Pictures on every page: the page titles, the title of every card (Hive, Quests, Settings…)
+  and the Settings menu. Natrux draws its own where Natro has none: honey (Honey/hour, Honey
+  Dispenser, Honeystorm), Royal Jelly, hive, bag, settings, keys, theme, screen, paths, log,
+  Memory Match and hotbar.
+- Natrux no longer needs the `assets/` folder: Natro's pictures now cover the fields (Gather,
+  Vicious Bee), boosters, bears, Stump Snail, Honey/hour, planters and nectars. The app's own
+  fonts and logo moved to `ui/`. `assets/game` and `assets/fields` stay optional for your own
+  pictures.
+- Every tile and card now has a picture: Natro's icon when there is one, otherwise a coloured
+  badge with the initials (dispensers, Beesmas, Memory Match, bug run, Vicious Bee fields,
+  machines). Put your own `assets/game/<name>.png` to replace a badge.
+- Natro's own pictures (nm_image_assets) now show in the app where you have no game picture of
+  your own: Blender and Wind Shrine items (next to each slot), Wealth Clock, Mondo Chick…
+- Tiles have a visible outline (it was invisible in the Frutiger Aero theme), and the drop-down
+  menus inside tiles stand out from the tile.
+- Tidier Collect/Kill and Boost pages: each feature in its own card with its on/off switch at the
+  top right, Blender / Wind Shrine slots side by side, all four Memory Matches together, Vicious Bee
+  fields as tiles.
+- The **Paths** tab moved into Settings → Paths (Natro paths are used by default; record your own
+  only if one fails).
 - **Scheduled reconnect, like Natro**: Settings → General → *Reconnect every (hours)* leaves and
   rejoins your private server on a schedule; the session and its stats carry on.
 - **Hourly report = Natro's StatMonitor**: same layout as StatMonitor v2.3 (honey/sec coloured by

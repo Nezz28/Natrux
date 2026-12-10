@@ -141,7 +141,10 @@ def _custom(field):
     return None
 
 
+from .drawn_icons import DRAWN  # noqa: E402
+
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+UI_FONTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "fonts")
 GAME_DIR = os.path.join(ASSETS, "game")
 _GAME_CACHE = {}
 
@@ -231,16 +234,123 @@ def _find_image(folder, name):
     return None
 
 
+# Images de Natro (nm_image_assets, dans natro/images/natro.zip) utilisées comme icônes quand tu
+# n'as pas mis ta propre image du jeu
+NATRO_ICONS = {
+    "Wealth Clock": "statmonitor/pBMclock", "Mondo Chick": "statmonitor/pBMmondo",
+    "Haste": "statmonitor/pBMhaste", "Focus": "statmonitor/pBMfocus",
+    "Ant Pass": "gui/hBitmapsSBT__AntPass", "King Beetle": "gui/kingbeetleamu",
+    "Coconut Crab": "gui/supremeshellamu", "Field dice": "gui/hBitmapsSBT__FieldDice",
+    "Glitter": "gui/hBitmapsSBT__Glitter", "Free field booster": "statmonitor/pBMboost",
+    "Sticker Stack": "statmonitor/pBMblessing", "Bag": "statmonitor/pBMbloat",
+    "Honey Wreath": "statmonitor/pBMfestivemark", 
+    "Night Memory Match": "statmonitor/pBMmelody", "Vicious Bee": "statmonitor/pBMfocus",
+    "Comforting": "statmonitor/pBMComforting", "Motivating": "statmonitor/pBMMotivating",
+    "Satisfying": "statmonitor/pBMSatisfying", "Refreshing": "statmonitor/pBMRefreshing",
+    "Invigorating": "statmonitor/pBMInvigorating", "Baby Love": "statmonitor/pBMbabylove",
+    # distributeurs : l'objet qu'ils donnent
+    "Blueberry Dispenser": "gui/hBitmapsSBT__BlueBerry", "Strawberry Dispenser": "gui/hBitmapsSBT__StrawBerry",
+    "Glue Dispenser": "gui/hBitmapsSBT__Glue", "Beesmas": "gui/beesmas",
+    "Blue Field Booster": "statmonitor/pBMboost", "Red Field Booster": "statmonitor/pBMboost",
+    "Mountain Top Booster": "statmonitor/pBMboost", "Polar Bear": "statmonitor/pBMbear",
+    "Black Bear": "statmonitor/pBMbear", "Brown Bear": "statmonitor/pBMbear",
+    "Stump Snail": "files/ptimers/fields/stump", "Coconut Dispenser": "files/ptimers/fields/coconut",
+    # icônes des pages
+    "page:gather": "files/ptimers/fields/sunflower", "page:collect": "statmonitor/pBMclock",
+    "page:boost": "statmonitor/pBMboost", "page:quests": "statmonitor/pBMbear",
+    "page:beesmas": "statmonitor/pBMfestivemark", "Discord": "gui/discordgui", "Updates": "gui/githubgui",
+    "Timer": "statmonitor/pBMTimer",
+}
+# Pour le reste : une pastille ronde aux couleurs du thème avec les initiales, pour qu'il y ait
+# une image partout (tu peux toujours mettre la tienne dans assets/game/<nom>.png).
+BADGE_COLORS = {
+    "dispenser": (234, 179, 8), "beesmas": (220, 38, 38), "memory": (124, 58, 237), "mob": (22, 163, 74),
+    "boss": (194, 65, 12), "machine": (37, 99, 235), "other": (71, 85, 105),
+}
+BADGE_KIND = {
+    "Ladybugs": "mob", "Rhino Beetles": "mob", "Spider": "mob", "Mantis": "mob", "Scorpions": "mob",
+    "Werewolf": "mob", "Stump Snail": "boss", "Bucko Bee": "machine", "Riley Bee": "beesmas", "Robo Pass": "machine", "Sticker Printer": "machine",
+    "Blender": "machine", "Wind Shrine": "machine", "Normal Memory Match": "memory",
+    "Mega Memory Match": "memory", "Extreme Memory Match": "memory", "Winter Memory Match": "memory",
+}
+_BADGE_CACHE = {}
+
+
+def badge_icon(name, size=56):
+    """Pastille dessinée : rond de couleur (selon le genre de chose) + initiales en blanc."""
+    key = (name, size)
+    if key in _BADGE_CACHE:
+        return _BADGE_CACHE[key]
+    kind = BADGE_KIND.get(name)
+    if kind is None:
+        low = name.lower()
+        kind = ("dispenser" if "dispenser" in low else "memory" if "memory" in low else
+                "beesmas" if any(w in low for w in ("stocking", "feast", "gingerbread", "snow", "candle",
+                                                     "samovar", "lid art", "gummy", "robo bear", "wreath"))
+                else "other")
+    c = BADGE_COLORS[kind]
+    S2 = size * 4
+    img = Image.new("RGBA", (S2, S2), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([2, 2, S2 - 3, S2 - 3], radius=S2 // 3, fill=c + (255,),
+                        outline=tuple(max(v - 40, 0) for v in c) + (255,), width=max(S2 // 24, 2))
+    words = [w for w in name.replace("-", " ").split() if w[0].isalnum()]
+    text = "".join(w[0] for w in words[:2]).upper() or "?"
+    try:
+        from PIL import ImageFont
+        f = ImageFont.truetype(os.path.join(UI_FONTS, "Geist-Bold.ttf"), int(S2 * (0.46 if len(text) > 1 else 0.56)))
+    except OSError:
+        from PIL import ImageFont
+        f = ImageFont.load_default()
+    d.text((S2 / 2, S2 / 2), text, font=f, fill=(255, 255, 255, 255), anchor="mm")
+    _BADGE_CACHE[key] = img.resize((size, size), Image.LANCZOS)
+    return _BADGE_CACHE[key]
+
+
+def natro_icon(name):
+    """Icône tirée des images de Natro : objets du Blender / Wind Shrine, planteurs, buffs…"""
+    from .vision import _natro_image
+    key = name.replace(" ", "").replace("-", "")
+    tries = [NATRO_ICONS[name]] if name in NATRO_ICONS else []
+    tries += [f"gui/hBitmapsSBT__{key}", f"statmonitor/pBM{key}",       # icônes de l'interface de Natro
+              f"files/ptimers/planters/{key.lower()}", f"files/ptimers/nectars/{key.lower()}"]
+    for t in tries:
+        try:
+            img = _natro_image(t).convert("RGBA")
+        except (KeyError, OSError):
+            continue
+        side = max(img.size)
+        square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+        square.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+        return square
+    return None
+
+
 def game_icon(name, size=40):
-    """Ton image du jeu pour `name` (assets/game/<nom>.png), ou None si tu n'en as pas mis.
-    Ces images restent sur ton PC : le dossier n'est jamais publié."""
+    """Ton image du jeu pour `name` (assets/game/<nom>.png), sinon l'image de Natro s'il y en a
+    une, sinon None. Tes images restent sur ton PC : le dossier n'est jamais publié."""
     key = (name, size)
     if key not in _GAME_CACHE:
         img = _find_image(GAME_DIR, name)
         if img is None and name in ASSET_IDS:
             img = _by_id(ASSET_IDS[name])
+        if img is None and name in DRAWN:
+            img = DRAWN[name]()                       # dessinée par Natrux (miel, Royal Jelly…)
+        if img is None:
+            img = natro_icon(name)
+        if img is None:
+            img = _natro_field(name)                  # les champs (Vicious Bee…)
         _GAME_CACHE[key] = img.resize((size, size), Image.LANCZOS) if img is not None else None
     return _GAME_CACHE[key]
+
+
+def _natro_field(field):
+    """Icône du champ dans les images de Natro (files/ptimers/fields/<champ>.png)."""
+    from .vision import _natro_image
+    try:
+        return _natro_image(f"files/ptimers/fields/{field.lower()}").convert("RGBA")
+    except (KeyError, OSError):
+        return None
 
 
 def field_icon(field, size=64):
@@ -250,6 +360,8 @@ def field_icon(field, size=64):
         custom = _custom(field)
         if custom is None and field in ASSET_IDS:
             custom = _by_id(ASSET_IDS[field])
+        if custom is None:
+            custom = _natro_field(field)
         if custom is not None:
             _CACHE[key] = custom.resize((size, size), Image.LANCZOS)
             return _CACHE[key]

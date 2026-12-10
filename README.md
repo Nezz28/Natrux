@@ -170,5 +170,5 @@ The paths, patterns and default values come from **Natro Macro** by the NatroTea
 also distributed under the **GPL v3** (`LICENSE` file).
 
 The interface uses the **Geist** and **Geist Mono** fonts by Vercel, under the SIL Open Font
-License (`assets/fonts/OFL.txt`). Natrux copies them to `~/.local/share/fonts/natrux` the first
+License (`ui/fonts/OFL.txt`). Natrux copies them to `~/.local/share/fonts/natrux` the first
 time it starts.

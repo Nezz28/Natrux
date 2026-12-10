@@ -63,7 +63,7 @@ from core import natro
 from core import background, pwcapture
 from core import bosses, bugrun, extras, machines, memorymatch, night, webhook
 from core import quests as Q
-from core.icons import GAME_DIR, field_icon, game_icon, has_game_pictures
+from core.icons import GAME_DIR, badge_icon, field_icon, game_icon, has_game_pictures
 from core.inputs import InputListener, VirtualKeyboard, pretty
 from core.macro import Engine
 from core.screen import BACKENDS, BagMeter, Screen
@@ -73,11 +73,11 @@ APP_TITLE = "Natrux"
 APP_VERSION = "1.2"
 Engine.version = APP_VERSION
 APP_AUTHOR = "Nezz27"
-ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icon.png")
+ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "icon.png")
 
 
 def app_icon():
-    """Logo de l'application (assets/icon.png), ou l'hexagone dessiné si le fichier manque."""
+    """Logo de l'application (ui/icon.png), ou l'hexagone dessiné si le fichier manque."""
     try:
         return Image.open(ICON_FILE).convert("RGBA")
     except OSError:
@@ -95,7 +95,7 @@ THEMES = {
         GOLD_BG="#3b3210", START="#facc15", START_HOVER="#fde047", ON_START="#09090b",
         LIVE_BG="#17171b", BAR="#2a2a30", KNOB="#fafafa", KNOB_HOVER="#ffffff", APPEARANCE="dark"),
     "Frutiger Aero": dict(
-        BG="#cde8f9", SIDEBAR="#f5fbff", CARD="#f5fbff", CARD_2="#e1f1fb", BORDER="#a9d3ee",
+        BG="#cde8f9", SIDEBAR="#f5fbff", CARD="#f5fbff", CARD_2="#e1f1fb", BORDER="#93c6e8",
         BORDER_2="#7fbde4", HONEY="#1a94e0", HONEY_HOVER="#46b2f2", HONEY_DARK="#d3ecfb",
         TEXT="#0e2e4a", MUTED="#3a6383", GREEN="#2f8a0f", GREEN_BG="#dcf4ca", RED="#c62f24",
         RED_BG="#fde3e0", ON_HONEY="#ffffff", SEL="#1a94e0", SEL_HOVER="#46b2f2", ON_SEL="#ffffff",
@@ -113,8 +113,8 @@ apply_theme("Ultra modern")
 R_TILE = 22                # coins des tuiles
 R_CTRL = 12                # coins des contrôles
 
-# ---------- Polices (Geist, fournies dans assets/fonts, licence OFL) ----------
-FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts")
+# ---------- Polices (Geist, fournies dans ui/fonts, licence OFL) ----------
+FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "fonts")
 _FAM = {}
 
 
@@ -231,14 +231,49 @@ def hexagon(size, fill, inner=None, inner_ratio=0.55):
 # =====================================================================
 #  Petits composants
 # =====================================================================
+# Image à gauche du titre de chaque carte (nom pour game_icon : Natro, dessin de Natrux ou le tien)
+CARD_PICS = {
+    "Your hive": "page:hive", "Movement": "Haste", "Gear and converting": "honey",
+    "Natro collectibles": "Wealth Clock", "Memory Match": "Memory Match",
+    "My collectibles (recorded paths)": "Paths", "Field boosters": "Free field booster",
+    "Blender": "Blender", "Ant Pass and Sticker Printer": "Ant Pass", "Bug run": "Spider",
+    "Vicious Bee (Stinger Hunt)": "Vicious Bee", "Sticker Stack": "Sticker Stack",
+    "Wind Shrine": "Wind Shrine", "Auto Field Boost": "Free field booster", "Bosses": "King Beetle",
+    "Beesmas": "Beesmas", "Repeatable quests": "Black Bear", "Quest gathering": "page:gather",
+    "Hotbar": "Hotbar", "Built-in Natro paths": "NatroLogo", "Test detection": "Focus",
+    "Game area": "Screen", "Bag reading": "bag", "Without detection (blind mode)": "Paths",
+    "Automation": "General", "Timing": "Timer", "Backup": "Log", "Theme": "Appearance",
+    "Game images (optional)": "Screen", "Discord": "Discord", "Messages": "Discord",
+    "Game keys": "Keys", "Screen capture": "Screen", "Background mode (gamescope)": "Background",
+    "Updates": "Updates", "Credits": "NatroLogo", "License": "Log",
+}
+_PIC_CACHE = {}
+
+
+def card_pic(name, size):
+    """CTkImage pour `name` (icône du jeu / de Natro / dessinée, sinon pastille)."""
+    key = (name, size)
+    if key not in _PIC_CACHE:
+        img = game_icon(name, size * 2) or badge_icon(name, size * 2)
+        _PIC_CACHE[key] = ctk.CTkImage(img, size=(size, size))
+    return _PIC_CACHE[key]
+
+
 class Card(ctk.CTkFrame):
-    def __init__(self, master, title=None, subtitle=None, **kw):
+    def __init__(self, master, title=None, subtitle=None, pic=None, **kw):
         super().__init__(master, fg_color=CARD, corner_radius=R_TILE, border_width=1,
                          border_color=BORDER, **kw)
         self.body = self
+        self.pic = None
         if title:
-            head = ctk.CTkFrame(self, fg_color="transparent")
-            head.pack(fill="x", padx=20, pady=(18, 0))
+            self.head = ctk.CTkFrame(self, fg_color="transparent")
+            self.head.pack(fill="x", padx=20, pady=(18, 0))
+            pic = pic or CARD_PICS.get(title)
+            if pic:
+                self.pic = ctk.CTkLabel(self.head, text="", image=card_pic(pic, 36))
+                self.pic.pack(side="left", anchor="n", padx=(0, 12))
+            head = ctk.CTkFrame(self.head, fg_color="transparent")     # textes à gauche, interrupteur à droite
+            head.pack(side="left", fill="x", expand=True)
             ctk.CTkLabel(head, text=title, font=font(16, True), text_color=TEXT).pack(anchor="w")
             if subtitle:
                 ctk.CTkLabel(head, text=subtitle, font=font(12), text_color=MUTED,
@@ -439,8 +474,7 @@ class App:
         ("boost", "Boost", "Field boosters and hotbar items"),
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
         ("beesmas", "Beesmas", "Beesmas collectibles and the Honey Wreath — like Natro"),
-        ("paths", "Paths", "Built-in Natro paths and custom paths"),
-        ("settings", "Settings", "Keys, Discord, look, detection, background mode, log and updates"),
+        ("settings", "Settings", "Keys, Discord, look, detection, background mode, paths, log and updates"),
     ]
 
     def __init__(self, root):
@@ -540,7 +574,7 @@ class App:
         paint()
         return sw
 
-    def option(self, master, container, key, values, width=150, command=None):
+    def option(self, master, container, key, values, width=150, command=None, bg=None):
         var = tk.StringVar(value=container[key])
 
         def changed(value):
@@ -548,8 +582,9 @@ class App:
             self.schedule_save()
             if command:
                 command()
+        bg = bg or CARD_2
         return ctk.CTkOptionMenu(master, values=values, variable=var, command=changed, width=width,
-                                 height=32, corner_radius=R_CTRL, fg_color=CARD_2, button_color=CARD_2,
+                                 height=32, corner_radius=R_CTRL, fg_color=bg, button_color=bg,
                                  button_hover_color=BORDER_2, text_color=TEXT, font=font(13),
                                  dropdown_fg_color=CARD_2, dropdown_hover_color=BORDER,
                                  dropdown_text_color=TEXT, dropdown_font=font(13))
@@ -560,11 +595,7 @@ class App:
     def game_pic(self, master, name, size=28, keep_space=True):
         """Ton image du jeu pour `name`, ou None si tu n'as pas mis d'images du jeu. Si tu en as
         mis mais pas pour celui-ci, un espace vide garde les noms alignés."""
-        img = game_icon(name, size * 2)
-        if img is None:
-            if keep_space and has_game_pictures():
-                return ctk.CTkFrame(master, fg_color="transparent", width=size, height=size)
-            return None
+        img = game_icon(name, size * 2) or badge_icon(name, size * 2)     # toujours une image
         return ctk.CTkLabel(master, text="", image=ctk.CTkImage(img, size=(size, size)))
 
     def add_badge(self, master, key):
@@ -655,7 +686,7 @@ class App:
             "collect": self._page_collect,
             "boost": lambda p: (self._page_boost(p), self._page_hotbar(p), self._boost_extras(p)),
             "quests": self._page_quests, "beesmas": self._page_beesmas,
-            "paths": self._page_paths, "settings": self._page_settings,
+            "settings": self._page_settings,
         }
         self.scrollables = []
         # Toutes les pages sont posées l'une sur l'autre (même case de la grille) : changer de
@@ -1133,15 +1164,16 @@ class App:
         for i, (cid, name, cooldown) in enumerate(items):
             self._collect_tile(grid, i, 2, cid, name, cooldown)
 
-        self._machines_card(page)
-        mm = Card(page, "Memory Match", "Like Natro: plays the Memory Match, remembering every item it sees.")
+        mm = Card(page, "Memory Match", "Like Natro: plays the Memory Match, remembering every item it "
+                                        "turns over. The Night one is played when the night comes.")
         mm.pack(fill="x", padx=12, pady=6)
         grid = mm.body
-        for c in range(3):
+        for c in range(2):
             grid.grid_columnconfigure(c, weight=1, uniform="m")
-        for i, game in enumerate(("Normal", "Mega", "Extreme")):
-            self._collect_tile(grid, i, 3, game.lower() + "mm", f"{game} Memory Match",
+        for i, game in enumerate(("Normal", "Mega", "Extreme", "Night")):
+            self._collect_tile(grid, i, 2, game.lower() + "mm", f"{game} Memory Match",
                                memorymatch.GAMES[game][0])
+        self._machines_card(page)
         self._bugrun_card(page)
         self._bosses_card(page)
         self.root.after(500, self._tick_collect_timers)
@@ -1163,7 +1195,7 @@ class App:
 
     def _collect_tile(self, grid, i, cols, cid, name, cooldown, note=""):
         st = self.cfg["collects"].setdefault(cid, {"enabled": False, "last": 0})
-        tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
+        tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
         tile.grid(row=i // cols, column=i % cols, sticky="nsew", padx=4, pady=4)
         self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
         pic = self.game_pic(tile, name)
@@ -1200,7 +1232,7 @@ class App:
         row.pack(fill="x")
         for bid, name, _, _ in natro.BOOSTERS:
             st = self.cfg["boosters"].setdefault(bid, {"enabled": False, "last": 0})
-            tile = ctk.CTkFrame(row, fg_color=CARD_2, corner_radius=16)
+            tile = ctk.CTkFrame(row, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
             tile.pack(side="left", padx=4, expand=True, fill="x")
             self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
             pic = self.game_pic(tile, name)
@@ -1210,7 +1242,7 @@ class App:
 
     # ---------------- machines de Natro ----------------
     def _line(self, master, text, sub=""):
-        row = ctk.CTkFrame(master, fg_color=CARD_2, corner_radius=16)
+        row = ctk.CTkFrame(master, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
         row.pack(fill="x", pady=3)
         box = ctk.CTkFrame(row, fg_color="transparent")
         box.pack(side="left", padx=14, pady=8)
@@ -1221,41 +1253,91 @@ class App:
         right.pack(side="right", padx=10, pady=6)
         return right
 
+    def card_switch(self, card, container, key, text="On", pic=None):
+        """Interrupteur principal d'une carte, en haut à droite (à côté du titre), et son image à gauche."""
+        self.switch(card.head, container, key, text).pack(side="right", anchor="n", pady=4)
+        if pic and card.pic is None:
+            card.pic = self.game_pic(card.head, pic, 36)
+            card.pic.pack(side="left", anchor="n", padx=(0, 12), before=card.head.winfo_children()[0])
+
     def _rotation_rows(self, master, slots, items, title):
-        """Emplacements Blender / Wind Shrine : objet, quantité, nombre de fois (∞ = Infinite)."""
+        """Emplacements Blender / Wind Shrine, en tuiles côte à côte : objet, quantité, nombre de fois."""
         repeats = [str(i) for i in range(1, 11)] + ["Infinite"]
+        grid = ctk.CTkFrame(master, fg_color="transparent")
+        grid.pack(fill="x")
+        for c in range(len(slots)):
+            grid.grid_columnconfigure(c, weight=1, uniform="rot" + title)
         for i, slot in enumerate(slots):
             slot["repeat"] = str(slot.get("repeat", 1))
-            r = self._line(master, f"{title} {i + 1}")
-            self.option(r, slot, "item", ["None"] + items, width=170).pack(side="left", padx=4)
-            label(r, "×", 12).pack(side="left", padx=(8, 2))
-            self.stepper(r, slot, "amount", 1, 1000, bg=CARD_2).pack(side="left", padx=4)
-            label(r, "times", 12).pack(side="left", padx=(8, 2))
-            self.option(r, slot, "repeat", repeats, width=96).pack(side="left", padx=4)
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
+            tile.grid(row=0, column=i, sticky="nsew", padx=4, pady=4)
+            head = ctk.CTkFrame(tile, fg_color="transparent")
+            head.pack(fill="x", padx=14, pady=(12, 6))
+            label(head, f"{title} {i + 1}", 13, TEXT, True).pack(side="left")
+            pic = ctk.CTkLabel(head, text="", width=28, height=28)
+            pic.pack(side="right")
+
+            def show(slot=slot, pic=pic):           # image de l'objet choisi (images de Natro)
+                img = game_icon(machines.pretty(slot["item"]), 56) if slot["item"] != "None" else None
+                if img is None and slot["item"] != "None":
+                    img = game_icon(slot["item"], 56)
+                pic.configure(image=ctk.CTkImage(img, size=(28, 28)) if img else None)
+                pic.image = img
+            show()
+            self.option(tile, slot, "item", ["None"] + items, width=10, bg=CARD, command=show).pack(fill="x", padx=14)
+            row = ctk.CTkFrame(tile, fg_color="transparent")
+            row.pack(fill="x", padx=14, pady=(8, 12))
+            label(row, "Amount", 11).pack(side="left")
+            self.stepper(row, slot, "amount", 1, 1000, bg=CARD).pack(side="left", padx=(6, 12))
+            label(row, "Times", 11).pack(side="left")
+            self.option(row, slot, "repeat", repeats, width=90, bg=CARD).pack(side="left", padx=6)
+
+    def _option_tile(self, grid, col, title, sub, pic=True):
+        tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
+        tile.grid(row=0, column=col, sticky="nsew", padx=4, pady=4)
+        head = ctk.CTkFrame(tile, fg_color="transparent")
+        head.pack(anchor="w", padx=14, pady=(12, 0))
+        if pic:
+            self.game_pic(head, title, 24).pack(side="left", padx=(0, 8))
+        label(head, title, 13, TEXT, True).pack(side="left")
+        label(tile, sub, 11).pack(anchor="w", padx=14)
+        body = ctk.CTkFrame(tile, fg_color="transparent")
+        body.pack(fill="x", padx=14, pady=(8, 12))
+        return body
 
     def _machines_card(self, page):
-        card = Card(page, "Machines", "Like Natro: done with the collectibles, in the same order.")
-        card.pack(fill="x", padx=12, pady=6)
-        b = card.body
-        ant = self.cfg.setdefault("ant", {"action": "Pass", "buy": False, "amulet": "keep"})
-        r = self._line(b, "Ant Pass", "Turn on the Ant Pass tile above. Challenge: plays the Ant Challenge "
-                                      "with each pass.")
-        self.segmented(r, ant, "action", ["Pass", "Challenge"]).pack(side="left", padx=4)
-        self.switch(r, ant, "buy", "Buy a pass when out").pack(side="left", padx=10)
-        label(r, "Amulet", 12).pack(side="left", padx=(10, 4))
-        self.segmented(r, ant, "amulet", ["keep", "replace"], labels={"keep": "Keep", "replace": "Replace"}
-                       ).pack(side="left")
-
-        sp = self.cfg.setdefault("sticker_printer", {"enabled": False, "egg": "Basic", "last": 0})
-        r = self._line(b, "Sticker Printer", "Every hour, prints a sticker with the egg you choose.")
-        self.option(r, sp, "egg", machines.PRINTER_EGGS, width=120).pack(side="left", padx=4)
-        self.switch(r, sp, "enabled", "").pack(side="left", padx=10)
-
         bl = self.cfg.setdefault("blender", {"enabled": False, "rot": 0, "last_rot": 0, "claim": False})
         machines._blender_slots(bl)
-        r = self._line(b, "Blender", "Crafts each slot in turn (5 min per item), and collects what's done.")
-        self.switch(r, bl, "enabled", "").pack(side="left", padx=10)
-        self._rotation_rows(b, bl["slots"], machines.BLENDER_ITEMS, "Blender slot")
+        card = Card(page, "Blender", "Like Natro: crafts each slot in turn (5 min per item) and collects "
+                                     "what's done. “Times” = how many rounds for that slot.")
+        card.pack(fill="x", padx=12, pady=6)
+        self.card_switch(card, bl, "enabled", pic="Blender")
+        self._rotation_rows(card.body, bl["slots"], machines.BLENDER_ITEMS, "Slot")
+
+        card = Card(page, "Ant Pass and Sticker Printer", "Done with the collectibles, like Natro.")
+        card.pack(fill="x", padx=12, pady=6)
+        grid = ctk.CTkFrame(card.body, fg_color="transparent")
+        grid.pack(fill="x")
+        for c in range(2):
+            grid.grid_columnconfigure(c, weight=1, uniform="ap")
+        ant = self.cfg.setdefault("ant", {"action": "Pass", "buy": False, "amulet": "keep"})
+        b = self._option_tile(grid, 0, "Ant Pass", "Turn on the Ant Pass tile above. Challenge = plays "
+                                                    "the Ant Challenge with each pass.")
+        self.segmented(b, ant, "action", ["Pass", "Challenge"]).pack(anchor="w")
+        row = ctk.CTkFrame(b, fg_color="transparent")
+        row.pack(fill="x", pady=(8, 0))
+        label(row, "Amulet", 12).pack(side="left")
+        self.segmented(row, ant, "amulet", ["keep", "replace"], labels={"keep": "Keep", "replace": "Replace"}
+                       ).pack(side="left", padx=8)
+        self.switch(b, ant, "buy", "Buy a pass when you have none").pack(anchor="w", pady=(8, 0))
+
+        sp = self.cfg.setdefault("sticker_printer", {"enabled": False, "egg": "Basic", "last": 0})
+        b = self._option_tile(grid, 1, "Sticker Printer", "Every hour, prints a sticker with this egg.")
+        self.switch(b, sp, "enabled", "On").pack(anchor="w")
+        row = ctk.CTkFrame(b, fg_color="transparent")
+        row.pack(fill="x", pady=(8, 0))
+        label(row, "Egg", 12).pack(side="left")
+        self.option(row, sp, "egg", machines.PRINTER_EGGS, width=130, bg=CARD).pack(side="left", padx=8)
 
     def _bugrun_card(self, page):
         card = Card(page, "Bug run", (
@@ -1269,35 +1351,44 @@ class App:
         br = self.cfg.setdefault("bugrun", {})
         for i, (mob, name, respawn) in enumerate(bugrun.MOBS):
             st = br.setdefault(mob, {"enabled": False, "loot": True, "last": 0})
-            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
             tile.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
             self.switch(tile, st, "enabled", "").pack(side="left", padx=(12, 4), pady=10)
+            self.game_pic(tile, name).pack(side="left", padx=(4, 4))
             box = ctk.CTkFrame(tile, fg_color="transparent")
-            box.pack(side="left", padx=4)
+            box.pack(side="left", padx=4, pady=6)
             label(box, name, 13, TEXT, True).pack(anchor="w")
             label(box, f"every {respawn // 60} min", 11).pack(anchor="w")
             self.switch(tile, st, "loot", "Loot").pack(side="right", padx=10)
-        r = self._line(card.body, "Monster respawn", "Your respawn bonus in % (Natro's Monster Respawn Time)")
+        row = ctk.CTkFrame(card.body, fg_color="transparent")
+        row.pack(fill="x", pady=(10, 0))
+        label(row, "Monster respawn bonus (%)", 12).pack(side="left")
         self.cfg.setdefault("monster_respawn", 0)
-        self.stepper(r, self.cfg, "monster_respawn", 0, 50, bg=CARD_2).pack(side="left")
+        self.stepper(row, self.cfg, "monster_respawn", 0, 50).pack(side="left", padx=8)
 
         sting = self.cfg.setdefault("stinger", {"enabled": False, "daily_bonus": False, "last_killed": 0,
                                                 "fields": {f[0]: True for f in night.VB_FIELDS}})
-        card = Card(page, "Night: Vicious Bee and Night Memory Match", (
-            "Like Natro: watches for the night, then plays the Night Memory Match and hunts the Vicious "
-            "Bee in the fields you pick (it opens the chat to see the Vicious Bee messages)."))
+        card = Card(page, "Vicious Bee (Stinger Hunt)", (
+            "Like Natro: when the night comes, hunts the Vicious Bee in the fields you pick. It opens the "
+            "game chat to see the Vicious Bee messages."))
         card.pack(fill="x", padx=12, pady=6)
-        r = self._line(card.body, "Stinger Hunt", "Daily bonus only: just one kill per day.")
-        self.switch(r, sting, "daily_bonus", "Daily bonus only").pack(side="left", padx=10)
-        self.switch(r, sting, "enabled", "").pack(side="left", padx=10)
-        r = self._line(card.body, "Fields")
-        for f in night.VB_FIELDS:
-            sting["fields"].setdefault(f[0], True)
-            self.switch(r, sting["fields"], f[0], f[0]).pack(side="left", padx=6)
+        self.card_switch(card, sting, "enabled", pic="Vicious Bee")
+        self.switch(card.body, sting, "daily_bonus", "Daily bonus only (one kill a day)").pack(anchor="w", pady=(0, 8))
         grid = ctk.CTkFrame(card.body, fg_color="transparent")
-        grid.pack(fill="x", pady=(4, 0))
-        grid.grid_columnconfigure(0, weight=1)
-        self._collect_tile(grid, 0, 1, "nightmm", "Night Memory Match", memorymatch.GAMES["Night"][0])
+        grid.pack(fill="x")
+        for c in range(3):
+            grid.grid_columnconfigure(c, weight=1, uniform="vb")
+        for i, f in enumerate(night.VB_FIELDS):
+            sting["fields"].setdefault(f[0], True)
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
+            tile.grid(row=i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
+            self.switch(tile, sting["fields"], f[0], "").pack(side="left", padx=(12, 4), pady=10)
+            pic = self.game_pic(tile, f[0])
+            if pic:
+                pic.pack(side="left", padx=(4, 8))
+            label(tile, f[0], 13, TEXT, True).pack(side="left")
+            if f[1]:
+                label(tile, f"{f[1]}+ bees", 11).pack(side="right", padx=12)
 
     def _boost_extras(self, page):
         ss = self.cfg.setdefault("sticker_stack", {"enabled": False, "item": "Sticker", "auto_timer": True,
@@ -1305,22 +1396,28 @@ class App:
                                                    "voucher": False, "last": 0})
         card = Card(page, "Sticker Stack", "Like Natro: stacks a sticker (or tickets) for the Stack Boost.")
         card.pack(fill="x", padx=12, pady=6)
-        r = self._line(card.body, "Sticker Stack", "Auto timer: reads the Stack Boost time in the game.")
-        self.option(r, ss, "item", ["Sticker", "Tickets", "Sticker+Tickets"], width=150).pack(side="left", padx=4)
-        self.switch(r, ss, "enabled", "").pack(side="left", padx=10)
-        r = self._line(card.body, "Also stack")
-        for k, t in (("hive", "Hive skins"), ("cub", "Cub skins"), ("voucher", "Vouchers")):
-            self.switch(r, ss, k, t).pack(side="left", padx=8)
-        r = self._line(card.body, "Timer", "Seconds between two stacks when the auto timer is off.")
-        self.switch(r, ss, "auto_timer", "Auto").pack(side="left", padx=8)
-        self.stepper(r, ss, "timer", 60, 7200, 60, bg=CARD_2).pack(side="left", padx=4)
+        self.card_switch(card, ss, "enabled", pic="Sticker Stack")
+        grid = ctk.CTkFrame(card.body, fg_color="transparent")
+        grid.pack(fill="x")
+        for c in range(2):
+            grid.grid_columnconfigure(c, weight=1, uniform="ss")
+        b = self._option_tile(grid, 0, "What to stack", "Stickers first, then tickets if you pick both.",
+                               pic=False)
+        self.option(b, ss, "item", ["Sticker", "Tickets", "Sticker+Tickets"], width=170, bg=CARD).pack(anchor="w")
+        for k, t in (("hive", "Hive skins too"), ("cub", "Cub skins too"), ("voucher", "Vouchers too")):
+            self.switch(b, ss, k, t).pack(anchor="w", pady=(6, 0))
+        b = self._option_tile(grid, 1, "When", "Auto: reads the Stack Boost time in the game.", pic=False)
+        self.switch(b, ss, "auto_timer", "Auto timer").pack(anchor="w")
+        row = ctk.CTkFrame(b, fg_color="transparent")
+        row.pack(fill="x", pady=(8, 0))
+        label(row, "Otherwise every (s)", 12).pack(side="left")
+        self.stepper(row, ss, "timer", 60, 7200, 60, bg=CARD).pack(side="left", padx=8)
 
         sh = self.cfg.setdefault("shrine", {"enabled": False, "rot": 0, "last": 0})
         machines._shrine_slots(sh)
         card = Card(page, "Wind Shrine", "Like Natro: donates every hour, slot 1 then slot 2.")
         card.pack(fill="x", padx=12, pady=6)
-        r = self._line(card.body, "Wind Shrine")
-        self.switch(r, sh, "enabled", "").pack(side="left", padx=10)
+        self.card_switch(card, sh, "enabled", pic="Wind Shrine")
         self._rotation_rows(card.body, sh["slots"], machines.SHRINE_ITEMS, "Donation")
 
         afb = self.cfg.setdefault("afb", {
@@ -1331,18 +1428,27 @@ class App:
             "Like Natro: keeps your gathering field boosted with its free booster, then field dice and "
             "glitter from your hotbar."))
         card.pack(fill="x", padx=12, pady=6)
-        r = self._line(card.body, "Auto Field Boost", "Boost again after (minutes)")
-        self.stepper(r, afb, "refresh", 1, 60, bg=CARD_2).pack(side="left", padx=4)
-        self.switch(r, afb, "enabled", "").pack(side="left", padx=10)
-        r = self._line(card.body, "Free field booster")
-        self.switch(r, afb, "booster", "").pack(side="left", padx=10)
-        for k, t in (("dice", "Field dice"), ("glitter", "Glitter")):
-            r = self._line(card.body, t, "Hotbar slot · stop after (0 = never)")
-            self.stepper(r, afb, f"{k}_slot", 1, 7, bg=CARD_2).pack(side="left", padx=4)
-            self.stepper(r, afb, f"{k}_limit", 0, 999, bg=CARD_2).pack(side="left", padx=4)
-            self.switch(r, afb, k, "").pack(side="left", padx=10)
-        r = self._line(card.body, "Stop after (hours, 0 = never)")
-        self.stepper(r, afb, "hours_limit", 0, 48, bg=CARD_2).pack(side="left", padx=4)
+        self.card_switch(card, afb, "enabled", pic="Free field booster")
+        grid = ctk.CTkFrame(card.body, fg_color="transparent")
+        grid.pack(fill="x")
+        for c in range(3):
+            grid.grid_columnconfigure(c, weight=1, uniform="afb")
+        b = self._option_tile(grid, 0, "Free field booster", "Blue, red or Mountain Top, for that field.")
+        self.switch(b, afb, "booster", "Use it").pack(anchor="w")
+        for col, (k, t) in enumerate((("dice", "Field dice"), ("glitter", "Glitter")), start=1):
+            b = self._option_tile(grid, col, t, "From your hotbar.")
+            self.switch(b, afb, k, "Use it").pack(anchor="w")
+            for key, txt, lo, hi in ((f"{k}_slot", "Hotbar slot", 1, 7), (f"{k}_limit", "Stop after (0 = never)", 0, 999)):
+                row = ctk.CTkFrame(b, fg_color="transparent")
+                row.pack(fill="x", pady=(6, 0))
+                label(row, txt, 12).pack(side="left")
+                self.stepper(row, afb, key, lo, hi, bg=CARD).pack(side="right")
+        row = ctk.CTkFrame(card.body, fg_color="transparent")
+        row.pack(fill="x", pady=(10, 0))
+        label(row, "Boost again after (min)", 12).pack(side="left")
+        self.stepper(row, afb, "refresh", 1, 60).pack(side="left", padx=(8, 24))
+        label(row, "Stop after (hours, 0 = never)", 12).pack(side="left")
+        self.stepper(row, afb, "hours_limit", 0, 48).pack(side="left", padx=8)
 
     def _bosses_card(self, page):
         card = Card(page, "Bosses", (
@@ -1350,7 +1456,7 @@ class App:
             "Amulet choices (King Beetle, Shell) are left for you."))
         card.pack(fill="x", padx=12, pady=6)
         body = card.body
-        mondo = ctk.CTkFrame(body, fg_color=CARD_2, corner_radius=16)
+        mondo = ctk.CTkFrame(body, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
         mondo.pack(fill="x", pady=4)
         top = ctk.CTkFrame(mondo, fg_color="transparent")
         top.pack(fill="x", padx=12, pady=(10, 4))
@@ -1374,7 +1480,7 @@ class App:
         when = {"king_beetle": "every 24 h", "stump_snail": "every 4 days", "coco_crab": "every 36 h"}
         for i, (bid, name, _) in enumerate(bosses.BOSSES):
             st = self.cfg["bosses"].setdefault(bid, {"enabled": False, "last": 0})
-            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
             tile.grid(row=0, column=i, sticky="nsew", padx=4, pady=4)
             line = ctk.CTkFrame(tile, fg_color="transparent")
             line.pack(fill="x", padx=(12, 8), pady=(10, 0))
@@ -1431,7 +1537,7 @@ class App:
         for w in self.collect_rows.winfo_children():
             w.destroy()
         for c in self.cfg["custom_collects"]:
-            row = ctk.CTkFrame(self.collect_rows, fg_color=CARD_2, corner_radius=16)
+            row = ctk.CTkFrame(self.collect_rows, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
             row.pack(fill="x", pady=2)
             self.switch(row, c, "enabled", "").pack(side="left", padx=(12, 0), pady=8)
             label(row, c["name"], 14, TEXT, True, width=200, anchor="w").pack(side="left", padx=(8, 0))
@@ -1517,7 +1623,7 @@ class App:
         card.pack(fill="x", padx=12, pady=6)
         grid = card.body
         for i, item in enumerate(self.cfg["hotbar"]):
-            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
             tile.grid(row=i // 3, column=i % 3, padx=6, pady=6, sticky="nsew")
             grid.grid_columnconfigure(i % 3, weight=1, uniform="h")
             top = ctk.CTkFrame(tile, fg_color="transparent")
@@ -1542,7 +1648,7 @@ class App:
         info.pack(fill="x", padx=12, pady=6)
         grid = ctk.CTkFrame(page, fg_color="transparent")
         grid.pack(fill="x", padx=6, pady=4)
-        cols = 3
+        cols = 2                                  # dans Settings : deux colonnes, les boutons tiennent
         for i in range(cols):
             grid.grid_columnconfigure(i, weight=1, uniform="p")
         for i, name in enumerate(C.FIELDS):
@@ -1913,7 +2019,7 @@ class App:
         for c in range(4):
             grid.grid_columnconfigure(c, weight=1, uniform="k")
         for i, (action, title) in enumerate(C.KEY_LABELS.items()):
-            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16)
+            tile = ctk.CTkFrame(grid, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
             tile.grid(row=i // 4, column=i % 4, padx=4, pady=4, sticky="nsew")
             label(tile, title, 12).pack(anchor="w", padx=12, pady=(8, 0))
             row = ctk.CTkFrame(tile, fg_color="transparent")
@@ -2090,9 +2196,12 @@ class App:
         ("Appearance", "Theme and pictures"),
         ("Detection", "Screen capture"),
         ("Background", "Game screen, auto-start"),
+        ("Paths", "Natro paths and your own"),
         ("Log", "What the macro did"),
         ("About", "Updates, credits"),
     ]
+
+    SETTINGS_PICS = {"Detection": "Focus", "About": "app", "Discord": "Discord"}
 
     def _page_settings(self, page):
         """Réglages : un menu à gauche (une ligne par rubrique) et la rubrique à droite. Chaque
@@ -2100,7 +2209,7 @@ class App:
         builders = {"General": self._settings_general, "Keys": self._settings_keys,
                     "Discord": self._settings_discord, "Appearance": self._settings_look,
                     "Detection": self._settings_detection, "Background": self._settings_background,
-                    "Log": self._page_log, "About": self._page_about}
+                    "Paths": self._page_paths, "Log": self._page_log, "About": self._page_about}
         wrap = ctk.CTkFrame(page, fg_color="transparent")
         wrap.pack(fill="both", expand=True)
         side = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER,
@@ -2114,6 +2223,7 @@ class App:
         self._settings_frames, self._settings_btns = {}, {}
         for name, sub in self.SETTINGS_SECTIONS:
             b = ctk.CTkButton(side, text=name, anchor="w", height=40, corner_radius=12,
+                              image=card_pic(self.SETTINGS_PICS.get(name, name), 22), compound="left",
                               font=font(14, True), fg_color="transparent", hover_color=CARD_2,
                               text_color=TEXT, command=lambda n=name: self.settings_tabs.set(n))
             b.pack(fill="x", padx=8, pady=(10 if name == "General" else 2, 0))

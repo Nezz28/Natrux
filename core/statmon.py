@@ -14,7 +14,7 @@ from .vision import _natro_image, find
 
 S = 1 / 3                                   # 6000 × 5800 → 2000 × 1933
 W0, H0 = 6000, 5800
-FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "fonts")
+FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "fonts")
 
 LINE_BUFFS = ["focus", "bombcombo", "balloonaura", "clock", "honeymark", "pollenmark", "reindeerfetch"]
 ONOFF = ["jbshare", "babylove", "festivemark", "guiding"]
