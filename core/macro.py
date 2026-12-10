@@ -1087,6 +1087,10 @@ class Engine(threading.Thread):
         pack = float(slot["bag_percent"])
 
         afb_t = [0.0]
+        quest_t = [self.clock]
+        watch = bool(slot.get("quest_watch"))
+        if watch:
+            self.quests.watch_start(slot)           # journal des quêtes laissé ouvert
 
         def check():
             self.hotbar_tick()
@@ -1095,6 +1099,10 @@ class Engine(threading.Thread):
                 self.afb.tick(field)
             if self.clock - start >= limit:
                 return "Time's up"
+            if watch and self.clock - quest_t[0] >= 3:
+                quest_t[0] = self.clock
+                if self.quests.watch_done(slot):
+                    return "Quest objective complete"
             if self.bosses.mondo_due():
                 return "Mondo Chick is out"
             pct = self.bag_percent()
@@ -1160,6 +1168,11 @@ class Engine(threading.Thread):
                         self.gather_check = None
                         self.stop_autoclick()
                         self.kb.up(BTN_LEFT)
+                    # entre deux passages (souris libre) : on regarde la quête, quitte à faire
+                    # défiler le journal s'il a bougé
+                    if watch and self.quests.watch_done(slot, scroll=True):
+                        reason = "Quest objective complete"
+                        break
                     r = check()
                     if r:
                         reason = r
@@ -1176,6 +1189,8 @@ class Engine(threading.Thread):
                 continue
             break
         self.kb.release_all()
+        if watch:
+            self.quests.watch_stop()
         self.log(f"Gathering finished ({reason}).")
         spent = self.clock - getattr(self, "_gather_t0", self.clock)
         self.stats.field_time[field] = self.stats.field_time.get(field, 0) + spent

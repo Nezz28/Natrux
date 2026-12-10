@@ -1611,13 +1611,16 @@ class App:
         row = ctk.CTkFrame(opts.body, fg_color="transparent")
         row.pack(fill="x")
         for title, make in [
-            ("Gather time per trip (min)", lambda m: self.stepper(m, self.cfg, "quest_gather_mins", 1, 60)),
+            ("Max time per trip (min)", lambda m: self.stepper(m, self.cfg, "quest_gather_mins", 1, 60)),
             ("Return", lambda m: self.segmented(m, self.cfg, "quest_return", ["Walk", "Reset"])),
         ]:
             cell = ctk.CTkFrame(row, fg_color="transparent")
             cell.pack(side="left", padx=(0, 26))
             label(cell, title, 12).pack(anchor="w", pady=(0, 4))
             make(cell).pack(anchor="w")
+        self.switch(opts.body, self.cfg, "quest_watch",
+                    "Leave the quest log open while gathering and go back as soon as it's complete"
+                    ).pack(anchor="w", pady=(12, 0))
         label(opts.body, "Monster objectives: the macro gathers in that monster's field so your bees fight it. "
                          "Not supported yet: feeding bees and the Ant Challenge (those quests wait).",
               11, justify="left", wraplength=760).pack(anchor="w", pady=(12, 0))

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Quests: while gathering for a quest, the quest log stays open and Natrux goes back as soon as
+  that field's bars are Complete (walking or resetting, as set on the Quests page), instead of
+  always waiting out the trip time. Can be turned off on the Quests page.
 - Quests: after handing in a finished quest, Natrux talks to the bear again right away to take the
   next one, and goes back for it if the quest log is still empty.
 - Gather page fits in the window, no more scrolling: field settings on 3 columns, Bag and

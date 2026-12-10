@@ -160,6 +160,7 @@ class QuestManager:
         self.e = engine
         self.cfg = engine.cfg
         self.menu_open = False
+        self.last_prog = {}
 
     # ------------------------------------------------------------ réglages
     def qcfg(self, giver):
@@ -529,6 +530,7 @@ class QuestManager:
                 if prog is not None:
                     self.e.log(f"{name}: new quest “{prog['name'] or '(name not read)'}”.")
         self.show(giver, prog)
+        self.last_prog[giver] = prog
         if prog is None or prog["name"] is None:
             return ("done", None)            # nom inconnu : on ne sait pas quel champ faire
         return self.plan(giver, prog)
@@ -544,7 +546,7 @@ class QuestManager:
         if not getattr(self.e.kb, "pointer", None):
             self.e.warn_once("questpointer", "Quests need the virtual pointer (run install.sh again).")
             return None
-        field = None
+        field, watch = None, None
         try:
             for giver in givers:
                 kind, arg = self.check(giver)
@@ -555,6 +557,7 @@ class QuestManager:
                     kind, arg = self.check(giver)
                 if kind == "field":
                     field = arg
+                    watch = self._watch_steps(giver, field)
                     break
                 if kind == "any":
                     break                          # la récolte normale fait avancer la quête
@@ -572,5 +575,79 @@ class QuestManager:
         slot["gather_minutes"] = int(self.cfg.get("quest_gather_mins", 5))
         slot["return_type"] = self.cfg.get("quest_return", "Walk")
         slot["quest"] = True
+        if watch and self.cfg.get("quest_watch", True):
+            slot["quest_watch"] = watch
         self.e.log(f"Quest: gathering in {field}.")
         return slot
+
+    # ------------------------------------------------------------ suivi pendant la récolte
+    def _watch_steps(self, giver, field):
+        """Les barres « Collect » de cette quête qui se font dans ce champ (à surveiller)."""
+        prog = self.last_prog.get(giver)
+        if not prog or not prog.get("name"):
+            return None
+        bees = int(self.cfg.get("hive_bees", 50))
+        steps = []
+        for n, action, where, state in prog["steps"]:
+            if action == "Collect" and state == "todo":
+                w = where.lower()
+                if (color_field(w, bees) or where) == field:
+                    steps.append(n)
+        return {"giver": giver, "name": prog["name"], "steps": steps} if steps else None
+
+    def _bar_states(self, f, head_y, ns):
+        """État des barres n° `ns` de la quête sous l'en-tête (lecture de l'image seulement)."""
+        H = f.shape[0]
+        gap = find(self.sub(f, 0, head_y, 306, H - head_y), _t("questbargap"), 5)
+        if gap is None:
+            return None
+        start = head_y + gap[1]
+        out = {}
+        for n in ns:
+            y = BAR_SIZE * (n - 1) + start + BAR_GAP + 5
+            if not 0 <= y < H:
+                return None                    # barre hors de l'écran : on fera défiler
+            rgb = f[y, BAR_INSET + 10, :3]
+            out[n] = "todo" if _near(rgb, INCOMPLETE) else "unknown" if _near(rgb, NEUTRAL) else "done"
+        return out
+
+    def watch_start(self, slot):
+        """Ouvre le journal sur la quête et le laisse ouvert pendant la récolte."""
+        w = slot.get("quest_watch")
+        if not w:
+            return
+        try:
+            self.read(w["giver"])
+            self.e.log(f"Quest: quest log left open, back to the hive as soon as "
+                       f"“{w['name']}” is done here.")
+        except RuntimeError:
+            pass
+
+    def watch_done(self, slot, scroll=False):
+        """Vrai si les barres de ce champ sont toutes « Complete ». Sans `scroll`, on ne fait que
+        regarder l'image (rien ne bouge : possible en plein motif) ; avec, on rouvre / refait
+        défiler le journal si besoin (entre deux passages du motif)."""
+        w = slot.get("quest_watch")
+        if not w:
+            return False
+        try:
+            f = self.frame()
+            hy = self._find_header(f, w["giver"])
+            states = self._bar_states(f, hy, w["steps"]) if hy is not None else None
+            if states is None:
+                if not scroll:
+                    return False
+                prog = self.read(w["giver"])
+                if prog in (None, UNREADABLE) or prog.get("name") != w["name"]:
+                    return prog is None        # plus de quête dans le journal : rien à faire ici
+                states = {n: st for n, _a, _w, st in prog["steps"]}
+        except RuntimeError:
+            return False
+        return all(states.get(n) == "done" for n in w["steps"])
+
+    def watch_stop(self):
+        if self.menu_open:
+            try:
+                self.close_questlog()
+            except RuntimeError:
+                self.menu_open = False

@@ -86,6 +86,7 @@ def _defaults():
                    for g in ("polar", "black", "bucko", "riley")},
         "quest_gather_mins": 5,
         "quest_return": "Walk",
+        "quest_watch": True,
         "mob_last": {},
         "quests_done": 0,
         # --- mode arrière-plan (gamescope) ---
