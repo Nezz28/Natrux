@@ -97,15 +97,49 @@ def yes_prompts(e, limit=16):
 
 
 # ------------------------------------------------------------------ amulettes
+_amulet_ocr_t = [0.0]
+KEEP_SCALES = (1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.75, 1.9, 2.0)   # interface plus grande sous Sober
+
+
+def _find_keep(e, f, W, H, ocr=True):
+    """Bouton « Keep Old » de la fenêtre des amulettes. L'image de Natro d'abord (à plusieurs
+    tailles : sous Sober l'interface est plus grande), sinon le texte lu par tesseract."""
+    from .vision import find_any_scale
+    x0 = max(W // 2 - 400, 0)
+    area = e.vision.sub(f, x0, 0, 800, H)
+    pos = find(e.vision.sub(f, W // 2 - 250, 0, 500, H), img("general/keep"), 2)
+    if pos is not None:
+        return (max(W // 2 - 250, 0) + pos[0], pos[1]), (10, 10)
+    pos = find_any_scale(area, "natro/general/keep", 40, KEEP_SCALES)
+    if pos is not None:
+        return (x0 + pos[0], pos[1]), (14, 14)
+    from . import report
+    if not ocr or not report.ocr_available() or time.time() - _amulet_ocr_t[0] < 4:
+        return None
+    _amulet_ocr_t[0] = time.time()
+    from PIL import Image
+    words = report.ocr_words(Image.fromarray(area.clip(0, 255).astype("uint8")), 11)
+    for i, (txt, x, y, w, h) in enumerate(words):
+        nxt = words[i + 1][0].lower() if i + 1 < len(words) else ""
+        if txt.lower().startswith("keep") and (nxt.startswith("old") or "amulet" in " ".join(
+                t.lower() for t, *_ in words)):
+            return (x0 + x, y), (w // 2, h // 2)
+    return None
+
+
 def amulet_prompt(e, decision="keep", kind=""):
-    """nm_AmuletPrompt : garder l'ancienne amulette ou prendre la nouvelle. True si la fenêtre était là."""
+    """nm_AmuletPrompt : garder l'ancienne amulette (Keep Old) ou prendre la nouvelle.
+    True si la fenêtre était là."""
     f, W, H, oy = geo(e)
-    pos = seek(e, "general/keep", W // 2 - 250, 0, 500, H, 2, f)
-    if pos is None:
+    if f is None:
         return False
+    hit = _find_keep(e, f, W, H)
+    if hit is None:
+        return False
+    (px, py), (dx, dy) = hit
     if decision == "replace":
         e.log(f"Replacing the {kind} amulet.".replace("  ", " "))
-        click(e, pos[0] + 190, pos[1] + 10)
+        click(e, px + 190, py + 10)
         for _ in range(25):
             e.wait(0.2)
             f, W, H, _ = geo(e)
@@ -116,12 +150,16 @@ def amulet_prompt(e, decision="keep", kind=""):
         return True
     e.log(f"Keeping the old {kind} amulet.".replace("  ", " "))
     for _ in range(10):
+        click(e, px + dx, py + dy, 0.2)
         e.mouse_move(350, oy + 100)
+        e.wait(0.4)
         f, W, H, _ = geo(e)
-        pos = seek(e, "general/keep", W // 2 - 250, 0, 500, H, 2, f)
-        if pos is None:
+        if f is None:
             break
-        click(e, pos[0] + 10, pos[1] + 10, 0.2)
+        hit = _find_keep(e, f, W, H, ocr=False)
+        if hit is None:
+            break
+        (px, py), (dx, dy) = hit
     return True
 
 
@@ -181,13 +219,18 @@ def ant(e):
             e.nm_walk(1, "forward")
             from .inputs import BTN_LEFT
             e.kb.down(BTN_LEFT)
+            got = False
             try:
                 for _ in range(300):
                     if amulet_prompt(e, c.get("amulet", "keep"), "Ant"):
+                        got = True
                         break
                     e.wait(1)
             finally:
                 e.kb.up(BTN_LEFT)
+            if not got:
+                e.log("[!] Ant Challenge: the amulet window wasn't seen (Keep Old).")
+                e.debug_shot("ant_amulet")
             e.log("Ant Challenge done.")
             return
         if _pass_state(e) == "passnone":

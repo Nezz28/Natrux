@@ -1606,6 +1606,8 @@ class Engine(threading.Thread):
         self.wh_status("Macro: Started", webhook.GREEN)
         while True:
             for slot in slots:
+                if self.vision.available():
+                    machines.amulet_prompt(self, "keep")   # fenêtre d'amulette restée ouverte : Keep Old
                 self.night.run()                    # nuit : Night Memory Match, Vicious Bee
                 if self.bosses.mondo_due():
                     self.bosses.mondo()

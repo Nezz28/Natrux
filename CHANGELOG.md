@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Amulets: Natrux always clicks Keep Old after the Ant Challenge, King Beetle and Coconut Crab
+  (Shell). The Keep Old button is now found at Sober's bigger UI size too, or by reading its text
+  with tesseract.
 - Quests: while gathering for a quest, the quest log stays open and Natrux goes back as soon as
   that field's bars are Complete (walking or resetting, as set on the Quests page), instead of
   always waiting out the trip time. Can be turned off on the Quests page.

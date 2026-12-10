@@ -70,10 +70,17 @@ def template_scaled(name, scale):
     """Modèle agrandi (l'interface de Roblox est plus grande sous Sober que sous Windows)."""
     key = (name, round(scale, 2))
     if key not in _TEMPLATES:
-        im = Image.open(os.path.join(IMG_DIR, name + ".png")).convert("RGBA")
+        if name.startswith("natro/"):           # image de natro.zip
+            im = _natro_image(name[len("natro/"):]).convert("RGBA")
+        else:
+            im = Image.open(os.path.join(IMG_DIR, name + ".png")).convert("RGBA")
         if key[1] != 1:
-            im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))),
-                           Image.BILINEAR)
+            # alpha prémultiplié : sinon les bords du modèle se mélangent au noir des pixels
+            # transparents et ne ressemblent plus à rien (texte blanc → gris)
+            im = im.convert("RGBa").resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))),
+                                           Image.BILINEAR).convert("RGBA")
+            a = im.getchannel("A").point(lambda v: 255 if v >= 200 else 0)
+            im.putalpha(a)
         _TEMPLATES[key] = Template(name, im)
     return _TEMPLATES[key]
 

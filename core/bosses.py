@@ -106,6 +106,15 @@ class BossManager:
             if self.due(bid):
                 getattr(self, bid)()
 
+    def keep_amulet(self, kind):
+        """Nouvelle amulette (King Beetle, Shell) : on garde toujours l'ancienne (Keep Old)."""
+        from . import machines
+        for _ in range(6):                      # la fenêtre peut mettre un peu à venir
+            if machines.amulet_prompt(self.e, "keep", kind):
+                return True
+            self.e.wait(0.5)
+        return False
+
     def king_beetle(self):
         e, name = self.e, "King Beetle"
         for attempt in range(2):
@@ -133,8 +142,10 @@ class BossManager:
             e.set_phase(f"{name}: fighting")
             e.wait(2)
             if self._king_fight():
+                self.keep_amulet("King Beetle")
                 e.set_phase(f"{name}: looting")
                 self.loot(13.5, 7, "right")
+                self.keep_amulet("King Beetle")
                 self.killed(name, "king_beetle")
                 return
         self.retry_in("king_beetle", 1800)
@@ -248,9 +259,11 @@ class BossManager:
             e.set_phase(f"{name}: fighting")
             result = self._crab_fight()
             if result == "dead":
+                self.keep_amulet("Shell")
                 e.set_phase(f"{name}: looting")
                 for d in ("right", "left") * 3:
                     self.loot(9, 4, d)
+                self.keep_amulet("Shell")
                 self.killed(name, "coco_crab")
                 return
             if result == "timeout":
