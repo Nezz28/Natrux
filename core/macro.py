@@ -1607,7 +1607,7 @@ class Engine(threading.Thread):
         while True:
             for slot in slots:
                 if self.vision.available():
-                    machines.amulet_prompt(self, "keep")   # fenêtre d'amulette restée ouverte : Keep Old
+                    machines.amulet_prompt(self)    # fenêtre d'amulette restée ouverte (reconnexion…)
                 self.night.run()                    # nuit : Night Memory Match, Vicious Bee
                 if self.bosses.mondo_due():
                     self.bosses.mondo()

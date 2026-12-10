@@ -1413,8 +1413,7 @@ class App:
         row = ctk.CTkFrame(b, fg_color="transparent")
         row.pack(fill="x", pady=(8, 0))
         label(row, "Amulet", 12).pack(side="left")
-        self.segmented(row, ant, "amulet", ["keep", "replace"], labels={"keep": "Keep", "replace": "Replace"}
-                       ).pack(side="left", padx=8)
+        self._amulet_choice(row, "Ant").pack(side="left", padx=8)
         self.switch(b, ant, "buy", "Buy a pass when you have none").pack(anchor="w", pady=(8, 0))
 
         sp = self.cfg.setdefault("sticker_printer", {"enabled": False, "egg": "Basic", "last": 0})
@@ -1536,10 +1535,18 @@ class App:
         label(row, "Stop after (hours, 0 = never)", 12).pack(side="left")
         self.stepper(row, afb, "hours_limit", 0, 48).pack(side="left", padx=8)
 
+    def _amulet_choice(self, master, kind):
+        """Keep old / Best one / I choose pour la fenêtre de cette amulette."""
+        from core import amulets
+        amulets.mode(self.cfg, kind)                # crée le réglage (et reprend l'ancien)
+        return self.segmented(master, self.cfg["amulets"], kind, amulets.MODES, labels=amulets.LABELS)
+
     def _bosses_card(self, page):
         card = Card(page, "Bosses", (
             "Like Natro. The macro finds bosses by their health bar, so this needs screen detection. "
-            "New amulets (King Beetle, Stump Snail shell) are never taken: it always picks Keep Old."))
+            "New amulets (Ant, King Beetle, Stump Snail shell): Keep old = always keeps yours. Best one = "
+            "reads both and takes the new one only if it's better on every stat; if it's unsure it leaves "
+            "the window and pings you on Discord. I choose = leaves the window to you and pings you."))
         card.pack(fill="x", padx=12, pady=6)
         body = card.body
         mondo = ctk.CTkFrame(body, fg_color=CARD_2, corner_radius=16, border_width=1, border_color=BORDER)
@@ -1576,6 +1583,12 @@ class App:
                 pic.pack(side="left", padx=(4, 8))
             label(line, name, 13, TEXT, True).pack(side="left")
             label(tile, when[bid], 12).pack(anchor="w", padx=14, pady=(2, 10))
+            kind = {"king_beetle": "King Beetle", "stump_snail": "Shell"}.get(bid)
+            if kind:
+                r = ctk.CTkFrame(tile, fg_color="transparent")
+                r.pack(anchor="w", padx=12, pady=(0, 10))
+                label(r, "Amulet", 12).pack(side="left", padx=(0, 6))
+                self._amulet_choice(r, kind).pack(side="left")
             if bid == "stump_snail":
                 r = ctk.CTkFrame(tile, fg_color="transparent")
                 r.pack(anchor="w", padx=12, pady=(0, 10))

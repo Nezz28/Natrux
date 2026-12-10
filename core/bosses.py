@@ -111,9 +111,10 @@ class BossManager:
         return self.e.vision.available()
 
     def keep_amulet(self, kind):
-        """Nouvelle amulette (King Beetle, Shell du Stump Snail) : on garde toujours l'ancienne (Keep Old)."""
+        """Nouvelle amulette (King Beetle, Shell du Stump Snail) : selon le réglage de l'amulette
+        (Keep old, Best one, I choose)."""
         for _ in range(6):                      # la fenêtre peut mettre un peu à venir
-            if machines.amulet_prompt(self.e, "keep", kind):
+            if machines.amulet_prompt(self.e, None, kind):
                 return True
             self.e.wait(0.5)
         return False
@@ -234,7 +235,7 @@ class BossManager:
                         dead = True
                         break
                     # comme Natro : la fenêtre de l'amulette Shell = escargot mort → Keep Old
-                    if self.vision_ok() and machines.amulet_prompt(e, "keep", "Shell"):
+                    if self.vision_ok() and machines.amulet_prompt(e, None, "Shell"):
                         dead = True
                         break
                 if mins and time.monotonic() - start > mins * 60:

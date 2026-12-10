@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Amulet choice for the Ant Challenge, King Beetle and Stump Snail: Keep old, Best one (reads
+  both amulets with tesseract and takes the new one only if it's better on every stat, otherwise
+  leaves it to you with a Discord ping) or I choose (leaves the window and pings you).
 - Live game view (Gather): the LIVE / resolution tags and the bottom bar are drawn into the game
   picture, so there are no more black boxes around them.
 - Amulets: Natrux always clicks Keep Old after the Ant Challenge, King Beetle and Stump Snail

@@ -125,7 +125,8 @@ Collect/Kill page → **Bosses**, with Natro's paths and dodging moves:
   by default) and **Coconut Crab** (every 36 h).
 
 The macro finds a boss by its health bar, so this needs screen detection. If a boss isn't
-there, it tries again 2 hours later. New amulets (King Beetle, Stump Snail shell) are never taken: it always picks Keep Old.
+there, it tries again 2 hours later. For new amulets (Ant, King Beetle, Stump Snail shell) you choose: Keep old, Best one (Natrux
+compares both and asks you when it's unsure) or I choose (it leaves the window and pings you).
 
 The **Beesmas** menu (Beesmas collectibles) is coming soon.
 

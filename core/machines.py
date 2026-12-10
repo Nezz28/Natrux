@@ -102,55 +102,13 @@ def yes_prompts(e, limit=16):
 _amulet_ocr_t = [0.0]
 
 
-def _keep_button_color(f):
-    """Fenêtre des amulettes (Keep Old / Replace) : bouton rouge avec un bouton vert juste à sa
-    droite, à la même hauteur, sous un panneau jaune. Renvoie le centre du bouton rouge ou None."""
-    H, W = f.shape[:2]
-    x0, x1 = max(W // 2 - 320, 0), min(W // 2 + 320, W)
-    y0, y1 = H // 5, int(H * 0.9)
-    a = f[y0:y1, x0:x1, :3].astype(np.int16)
-    r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    red = (r > 150) & (g < 90) & (b < 90) & (r - g > 90)
-    green = (g > 100) & (r < 90) & (b < 110) & (g - r > 50)
-    yellow = (r > 200) & (g > 160) & (b < 140) & (r - b > 90)
-    rows = np.nonzero(red.sum(1) >= 50)[0]
-    if rows.size == 0:
-        return None
-    # bandes de lignes consécutives
-    bands, start = [], rows[0]
-    for i in range(1, rows.size + 1):
-        if i == rows.size or rows[i] != rows[i - 1] + 1:
-            bands.append((start, rows[i - 1]))
-            if i < rows.size:
-                start = rows[i]
-    for ra, rb in bands:
-        if not 14 <= rb - ra + 1 <= 90:
-            continue
-        cols = np.nonzero(red[ra:rb + 1].sum(0) >= (rb - ra + 1) * 0.5)[0]
-        if cols.size < 50:
-            continue
-        ca, cb = cols[0], cols[-1]
-        if cb - ca > 320:
-            continue
-        # bouton vert à droite, mêmes lignes
-        gzone = green[ra:rb + 1, cb + 2:min(cb + 2 + (cb - ca) * 2 + 60, green.shape[1])]
-        if gzone.size == 0 or (gzone.sum(0) >= (rb - ra + 1) * 0.5).sum() < 40:
-            continue
-        # panneau jaune au-dessus
-        top = max(ra - 200, 0)
-        if yellow[top:ra, ca:cb + 1].sum() < (cb - ca) * 10:
-            continue
-        return (x0 + (ca + cb) // 2, y0 + (ra + rb) // 2)
-    return None
-
-
 def _find_keep(e, f, W, H, ocr=True, force=False):
-    """Bouton « Keep Old » de la fenêtre des amulettes : par ses couleurs (bouton rouge, bouton
-    vert à côté, panneau jaune), sinon l'image de Natro, sinon le texte lu par tesseract.
-    Renvoie ((x, y), (dx, dy)) : on clique en (x + dx, y + dy)."""
-    pos = _keep_button_color(f)
-    if pos is not None:
-        return (int(pos[0]), int(pos[1])), (0, 0)
+    """Bouton « Keep Old » : par ses couleurs (voir amulets.find_window), sinon l'image de Natro,
+    sinon le texte lu par tesseract. Renvoie ((x, y), (dx, dy)) : on clique en (x + dx, y + dy)."""
+    from . import amulets
+    win = amulets.find_window(f)
+    if win is not None:
+        return amulets.center(win["keep"]), (0, 0)
     pos = find(e.vision.sub(f, W // 2 - 250, 0, 500, H), img("general/keep"), 2)
     if pos is not None:
         return (max(W // 2 - 250, 0) + pos[0], pos[1]), (10, 10)
@@ -169,30 +127,90 @@ def _find_keep(e, f, W, H, ocr=True, force=False):
     return None
 
 
-def amulet_prompt(e, decision="keep", kind=""):
-    """nm_AmuletPrompt : garder l'ancienne amulette (Keep Old) ou prendre la nouvelle.
-    True si la fenêtre était là."""
+def _leave_to_player(e, kind, why):
+    """Réglage « I choose » (ou « Best one » pas sûr) : on laisse la fenêtre et on prévient."""
+    if getattr(e, "_amulet_waiting", False):
+        return
+    e._amulet_waiting = True
+    what = f"{kind} amulet" if kind else "amulet"
+    e.log(f"New {what}: left on screen for you to choose ({why}).")
+    try:
+        e.alert(f"New {what} waiting for you in Bee Swarm: Keep Old or Replace? ({why})")
+        e.wh_status(f"New {what}: your choice ({why})", screen=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _replace(e, win, kind):
+    from . import amulets, report
+    e.log(f"Taking the new {kind} amulet (Replace).".replace("  ", " "))
+    x, y = amulets.center(win["replace"])
+    for _ in range(4):
+        e.mouse_move(x - 3, y)
+        e.wait(0.1)
+        click(e, x, y, 0.25)
+        for _ in range(15):                     # confirmation éventuelle (« Yes »)
+            e.wait(0.2)
+            f, W, H, oy = geo(e)
+            if f is None:
+                return
+            yes = seek(e, "general/yes", W // 2 - 250, 0, 500, H, 2, f)
+            if yes is None and report.ocr_available():
+                from PIL import Image
+                x0 = max(W // 2 - 400, 0)
+                for txt, wx, wy, ww, wh in report.ocr_words(
+                        Image.fromarray(e.vision.sub(f, x0, 0, 800, H).clip(0, 255).astype("uint8")), 11):
+                    if txt.lower().strip(".!") == "yes":
+                        yes = (x0 + wx + ww // 2, wy + wh // 2)
+                        break
+            if yes is not None:
+                click(e, yes[0], yes[1])
+                e.wait(0.5)
+            if amulets.find_window(geo(e)[0]) is None:
+                return
+        e.mouse_move(350, geo(e)[3] + 100)
+    e.log(f"[!] The {kind} amulet window is still open: choose yourself.".replace("  ", " "))
+
+
+def amulet_prompt(e, decision=None, kind=""):
+    """nm_AmuletPrompt : que faire de la nouvelle amulette (réglage de cette amulette si
+    `decision` n'est pas donné : Keep old, Best one ou I choose). True si la fenêtre était là."""
+    from . import amulets
     f, W, H, oy = geo(e)
     if f is None:
         return False
-    hit = _find_keep(e, f, W, H)
-    if hit is None:
-        return False
-    (px, py), (dx, dy) = hit
-    if decision == "replace":
-        e.log(f"Replacing the {kind} amulet.".replace("  ", " "))
-        click(e, px + 190, py + 10)
-        for _ in range(25):
-            e.wait(0.2)
-            f, W, H, _ = geo(e)
-            yes = seek(e, "general/yes", W // 2 - 250, 0, 500, H, 2, f)
-            if yes:
-                click(e, yes[0], yes[1])
-                break
-        return True
-    e.log(f"Keeping the old {kind} amulet.".replace("  ", " "))
+    win = amulets.find_window(f)
+    hit = None
+    if win is None:
+        hit = _find_keep(e, f, W, H)
+        if hit is None:
+            e._amulet_waiting = False             # plus de fenêtre : le joueur a choisi
+            return False
+    if getattr(e, "_amulet_waiting", False):
+        return True                               # déjà laissée au joueur : on n'y touche pas
+    decision = decision or amulets.mode(e.cfg, kind)
     if hasattr(e, "debug_shot"):
-        e.debug_shot("amulet")              # ce que Natrux a vu (pour vérifier le bouton)
+        e.debug_shot("amulet")                    # ce que Natrux a vu
+    if decision == "best":
+        old, new = amulets.read(f, win) if win is not None else (None, None)
+        if old is None:
+            _leave_to_player(e, kind, "couldn't read the two amulets")
+            return True
+        verdict = amulets.compare(old, new)
+        e.log(f"Old amulet: {amulets.describe(old)}")
+        e.log(f"New amulet: {amulets.describe(new)}")
+        if verdict == "mixed":
+            _leave_to_player(e, kind, "better on some stats, worse on others")
+            return True
+        decision = verdict
+    if decision == "me":
+        _leave_to_player(e, kind, "your setting")
+        return True
+    if decision == "replace" and win is not None:
+        _replace(e, win, kind)
+        return True
+    (px, py), (dx, dy) = hit if hit is not None else (amulets.center(win["keep"]), (0, 0))
+    e.log(f"Keeping the old {kind} amulet.".replace("  ", " "))
     for _ in range(8):
         # Roblox ne prend le clic que si la souris a bougé au-dessus du bouton juste avant
         e.mouse_move(px + dx - 3, py + dy)
@@ -272,7 +290,7 @@ def ant(e):
             got = False
             try:
                 for _ in range(420):                # le défi dure ~5 min (+ marge)
-                    if amulet_prompt(e, c.get("amulet", "keep"), "Ant"):
+                    if amulet_prompt(e, None, "Ant"):
                         got = True
                         break
                     e.wait(1)
