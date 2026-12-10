@@ -2013,17 +2013,18 @@ class App:
             tile.pack(side="left", padx=(0, 12))
             inner = ctk.CTkFrame(tile, fg_color=t["CARD"], corner_radius=12, border_width=1,
                                  border_color=t["BORDER"])
-            inner.pack(padx=12, pady=(12, 6))
+            inner.pack(fill="x", padx=14, pady=(14, 8))
             ctk.CTkLabel(inner, text=name, font=font(14, True), text_color=t["TEXT"]).pack(padx=16, pady=(10, 2))
             dots = ctk.CTkFrame(inner, fg_color="transparent")
             dots.pack(padx=16, pady=(0, 10))
             for c in (t["START"], t["SEL"], t["HONEY"], t["CARD_2"]):
                 ctk.CTkLabel(dots, text="", width=18, height=18, corner_radius=9, fg_color=c).pack(side="left", padx=2)
-            ctk.CTkButton(tile, text="In use" if chosen else "Use this theme", width=150, height=30,
+            # le bouton reste à l'intérieur du cadre (bordure de 3 px, coins arrondis)
+            ctk.CTkButton(tile, text="In use" if chosen else "Use this theme", width=140, height=30,
                           corner_radius=15, font=font(12, True), state="disabled" if chosen else "normal",
                           fg_color=t["SEL"], hover_color=t["SEL_HOVER"], text_color=t["ON_SEL"],
                           text_color_disabled=t["ON_SEL"],
-                          command=lambda n=name: self.set_theme(n)).pack(pady=(0, 12))
+                          command=lambda n=name: self.set_theme(n)).pack(fill="x", padx=14, pady=(0, 14))
 
         pics = Card(page, "Game images (optional)", (
             "Put your own Bee Swarm pictures in these folders, named after what they show "
