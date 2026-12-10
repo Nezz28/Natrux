@@ -6,8 +6,8 @@
   instead of Natro's 100. If it can't read the bar, or the box doesn't show the right number, it
   feeds nothing.
 - No more Update button in the top bar (updates stay in Settings → About).
-- Feeding: the amount is typed with Shift on AZERTY keyboards. Natrux reads the box with tesseract
-  to check it really says 100, tries the other way if not, and remembers which one works.
+- Feeding: digits are typed with Shift on AZERTY keyboards (Natrux asks the game's keyboard what
+  the 1 key gives). It only cancels if it clearly reads another number in the box.
 - Quests: « Give up a field after (min) » (30 by default). When a quest field takes longer than that
   in total (things that spawn at random, like petals), Natrux leaves it for 2 h, goes back to your
   fields and tells you on Discord. It starts over with the next quest.

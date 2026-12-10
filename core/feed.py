@@ -151,41 +151,92 @@ def type_number(e, n, shift=False):
             e.kb.up(sh)
 
 
+def digits_need_shift(e):
+    """Faut-il Maj pour taper un chiffre ? On demande au clavier du jeu ce que donne la touche 1 :
+    « 1 » (QWERTY) ou « & » (AZERTY). Retenu dans les réglages."""
+    if "digits_shift" in e.cfg:
+        return bool(e.cfg["digits_shift"])
+    need = None
+    d = getattr(e.kb, "d", None)                          # mode arrière-plan : clavier de gamescope
+    if d is not None:
+        try:
+            from Xlib import XK
+            need = d.keycode_to_keysym(code_of("KEY_1") + 8, 0) != XK.string_to_keysym("1")
+        except Exception:  # noqa: BLE001
+            need = None
+    if need is None:                                      # sinon : disposition du bureau
+        import os
+        import subprocess
+        layout = ""
+        try:
+            with open(os.path.expanduser("~/.config/kxkbrc")) as fh:
+                for line in fh:
+                    if line.startswith("LayoutList="):
+                        layout = line.split("=", 1)[1].split(",")[0].strip()
+        except OSError:
+            pass
+        if not layout:
+            try:
+                out = subprocess.run(["localectl", "status"], capture_output=True, text=True, timeout=5).stdout
+                for line in out.splitlines():
+                    if "X11 Layout" in line:
+                        layout = line.split(":", 1)[1].split(",")[0].strip()
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        need = layout in ("fr", "be")                     # AZERTY
+    e.cfg["digits_shift"] = need
+    e.log("Digits are typed with Shift (AZERTY keyboard)." if need else "Digits are typed without Shift.")
+    return need
+
+
 def _read_box(e, x, y):
-    """Chiffres lus dans la case du nombre (à droite du bouton Feed), ou "" ."""
-    from PIL import Image
+    """Nombres lus dans la case (à droite du bouton Feed), à plusieurs tailles / en négatif :
+    un ensemble (vide si tesseract ne voit aucun chiffre)."""
+    import io
+    import subprocess
+    from PIL import Image, ImageOps
     from . import report
     f = e.frame()
     if f is None or not report.ocr_available():
-        return ""
-    box = e.vision.sub(f, x + 70, y - 14, 150, 48)
-    txt = report.ocr_text(Image.fromarray(box.clip(0, 255).astype("uint8")), 7)
-    return "".join(ch for ch in txt if ch.isdigit())
+        return set()
+    box = Image.fromarray(e.vision.sub(f, x + 60, y - 20, 200, 60).clip(0, 255).astype("uint8")).convert("L")
+    reads = set()
+    for k in (3, 2):
+        big = box.resize((box.width * k, box.height * k), Image.LANCZOS)
+        for img in (big, ImageOps.invert(big)):
+            buf = io.BytesIO()
+            img.save(buf, "PNG")
+            try:
+                out = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "7", "-c",
+                                      "tessedit_char_whitelist=0123456789"],
+                                     input=buf.getvalue(), capture_output=True, timeout=10).stdout.decode()
+            except (OSError, subprocess.TimeoutExpired):
+                return reads
+            digits = "".join(ch for ch in out if ch.isdigit())
+            if digits:
+                reads.add(digits)
+    return reads
 
 
 def enter_amount(e, x, y, n):
-    """Clique la case, l'efface et tape n. Vérifie avec tesseract ; si ce ne sont pas des chiffres
-    (clavier AZERTY), recommence avec Maj et retient le réglage. Renvoie ce qui est dans la case."""
-    from . import report
-    first = bool(e.cfg.get("digits_shift", False))
-    for shift in (first, not first):
-        e.click_at(x + 140, y + 5)
-        e.wait(0.15)
-        for _ in range(6):
-            e.kb.tap(code_of("KEY_BACKSPACE"))
-            e.wait(0.03)
-        type_number(e, n, shift)
-        e.wait(0.4)
-        if not report.ocr_available():
-            return str(n)                        # on ne peut pas vérifier
-        read = _read_box(e, x, y)
-        if read == str(n):
-            if shift != first:
-                e.cfg["digits_shift"] = shift
-                e.log("Your keyboard types digits with Shift (AZERTY): remembered." if shift
-                      else "Your keyboard types digits without Shift: remembered.")
-            return read
-    return read
+    """Clique la case, l'efface et tape n (avec Maj sur un clavier AZERTY). Renvoie (ok, lu) :
+    ok est faux seulement si on lit clairement un AUTRE nombre (là on annule) ; si tesseract ne
+    lit rien, on se fie à la disposition du clavier."""
+    shift = digits_need_shift(e)
+    e.click_at(x + 140, y + 5)
+    e.wait(0.15)
+    for _ in range(6):
+        e.kb.tap(code_of("KEY_BACKSPACE"))
+        e.wait(0.03)
+    type_number(e, n, shift)
+    e.wait(0.4)
+    reads = _read_box(e, x, y)
+    if reads and str(n) not in reads:
+        if hasattr(e, "debug_shot"):
+            e.debug_shot("feed_amount")
+        e.cfg["digits_shift"] = not shift            # la prochaine fois, l'autre façon
+        return False, "/".join(sorted(reads))
+    return True, str(n) if reads else ""
 
 
 def feed(e, food, amount=None):
@@ -229,10 +280,9 @@ def feed(e, food, amount=None):
     ok = False
     if feed_pos is not None:
         x, y = feed_pos
-        typed = enter_amount(e, x, y, amount)          # case du nombre
-        if typed != str(amount):
-            e.log(f"[!] The amount box shows {typed or 'nothing readable'} instead of {amount}: "
-                  "cancelling (nothing fed).")
+        ok_amount, typed = enter_amount(e, x, y, amount)   # case du nombre
+        if not ok_amount:
+            e.log(f"[!] The amount box shows {typed} instead of {amount}: cancelling (nothing fed).")
             e.click_at(x, y + 64)                    # Cancel (comme Natro)
             f, W, H, oy = _geo(e)
             e.mouse_move(350, oy + 100)
