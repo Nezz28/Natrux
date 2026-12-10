@@ -698,9 +698,6 @@ class App:
         pill = ctk.CTkFrame(right, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
         pill.pack(side="left", padx=(0, 8))
         self._state_pill = pill
-        self.btn_update = ctk.CTkButton(right, text="Update available", command=self.update_now, width=92,
-                                        height=42, corner_radius=21, font=font(13, True), fg_color=HONEY,
-                                        hover_color=HONEY_HOVER, text_color=ON_HONEY)
         self.state_dot = ctk.CTkLabel(pill, text="●", font=font(12), text_color=MUTED, width=14)
         self.state_dot.pack(side="left", padx=(14, 4), pady=9)
         self.state_text = label(pill, "Ready", 13, MUTED, anchor="w")
@@ -2479,17 +2476,14 @@ class App:
         self.root.after(5 * 60 * 1000, self._update_watch)
 
     def _no_update(self):
-        for w in (getattr(self, "btn_update", None), getattr(self, "about_update_btn", None)):
+        for w in (getattr(self, "about_update_btn", None),):
             if w is not None:
                 w.pack_forget()
         if getattr(self, "about_update_info", None) is not None:
             self.about_update_info.configure(text="Natrux is up to date.")
 
     def _offer_update(self, n, changes, head="", quiet=False):
-        # le bouton jaune en haut reste visible tant que la mise à jour n'est pas faite
-        self.btn_update.configure(text="Update")
-        if not self.btn_update.winfo_ismapped():
-            self.btn_update.pack(side="left", padx=(0, 8), before=self._state_pill)
+        # pas de bouton en haut : la mise à jour se fait dans Settings → About (ou la fenêtre ci-dessous)
         if getattr(self, "about_update_btn", None) is not None:
             if not self.about_update_btn.winfo_ismapped():
                 self.about_update_btn.pack(side="left", padx=8, before=self.about_update_info)
@@ -2499,7 +2493,7 @@ class App:
         self._offered_head = head
         self.log(f"Update available on GitHub: {n} new change{'s' if n > 1 else ''}.")
         if self.engine and self.engine.is_alive():
-            self.log("The yellow “Update” button at the top updates Natrux once the macro is stopped.")
+            self.log("Update it from Settings → About once the macro is stopped.")
             return
         if messagebox.askyesno("Update available", f"A new version of Natrux is on GitHub "
                                f"({n} change{'s' if n > 1 else ''}):\n\n{changes}\n\n"

@@ -137,10 +137,55 @@ def drag(e, x0, y0, x1, y1, steps=12):
         e.kb.up(BTN_LEFT)
 
 
-def type_number(e, n):
-    for ch in str(n):
-        e.kb.tap(code_of(f"KEY_{ch}"))
-        e.wait(0.05)
+def type_number(e, n, shift=False):
+    """Tape le nombre. Sur un clavier AZERTY les chiffres sont en Maj (sinon « & é " … »)."""
+    sh = code_of("KEY_LEFTSHIFT")
+    if shift:
+        e.kb.down(sh)
+    try:
+        for ch in str(n):
+            e.kb.tap(code_of(f"KEY_{ch}"))
+            e.wait(0.05)
+    finally:
+        if shift:
+            e.kb.up(sh)
+
+
+def _read_box(e, x, y):
+    """Chiffres lus dans la case du nombre (à droite du bouton Feed), ou "" ."""
+    from PIL import Image
+    from . import report
+    f = e.frame()
+    if f is None or not report.ocr_available():
+        return ""
+    box = e.vision.sub(f, x + 70, y - 14, 150, 48)
+    txt = report.ocr_text(Image.fromarray(box.clip(0, 255).astype("uint8")), 7)
+    return "".join(ch for ch in txt if ch.isdigit())
+
+
+def enter_amount(e, x, y, n):
+    """Clique la case, l'efface et tape n. Vérifie avec tesseract ; si ce ne sont pas des chiffres
+    (clavier AZERTY), recommence avec Maj et retient le réglage. Renvoie ce qui est dans la case."""
+    from . import report
+    first = bool(e.cfg.get("digits_shift", False))
+    for shift in (first, not first):
+        e.click_at(x + 140, y + 5)
+        e.wait(0.15)
+        for _ in range(6):
+            e.kb.tap(code_of("KEY_BACKSPACE"))
+            e.wait(0.03)
+        type_number(e, n, shift)
+        e.wait(0.4)
+        if not report.ocr_available():
+            return str(n)                        # on ne peut pas vérifier
+        read = _read_box(e, x, y)
+        if read == str(n):
+            if shift != first:
+                e.cfg["digits_shift"] = shift
+                e.log("Your keyboard types digits with Shift (AZERTY): remembered." if shift
+                      else "Your keyboard types digits without Shift: remembered.")
+            return read
+    return read
 
 
 def feed(e, food):
@@ -183,12 +228,10 @@ def feed(e, food):
     ok = False
     if feed_pos is not None:
         x, y = feed_pos
-        e.click_at(x + 140, y + 5)              # case du nombre
-        e.wait(0.1)
-        type_number(e, FEED_AMOUNT)
-        e.wait(1)
+        amount = enter_amount(e, x, y, FEED_AMOUNT)   # case du nombre
+        e.wait(0.6)
         e.click_at(x, y)                        # Feed
-        e.log(f"Fed {food}.")
+        e.log(f"Fed {food} (amount in the box: {amount or 'unknown'}).")
         ok = True
     else:
         e.log(f"[!] Feeding {food}: the Feed window didn't open.")
