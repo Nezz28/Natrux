@@ -161,6 +161,7 @@ class QuestManager:
         self.cfg = engine.cfg
         self.menu_open = False
         self.last_prog = {}
+        self._fed = {}
 
     # ------------------------------------------------------------ réglages
     def qcfg(self, giver):
@@ -463,6 +464,12 @@ class QuestManager:
         todo = [s for s in prog["steps"] if s[3] == "todo"]
         if not todo:
             return ("done", None)
+        for n, action, where, _ in todo:            # nourrir : rapide, à faire tout de suite
+            if action == "Feed":
+                key = f"{giver}|{prog.get('name')}|{where}"
+                if time.time() - self._fed.get(key, 0) > 600:      # pas plus d'un essai / 10 min
+                    self._fed[key] = time.time()
+                    return ("feed", where)
         for n, action, where, _ in todo:            # d'abord la récolte, dans l'ordre de Natro
             if action != "Collect":
                 continue
@@ -487,8 +494,8 @@ class QuestManager:
                     return ("boost", bid)
             elif action == "Get" and where == "Ant":
                 self.e.quest_ant = True                  # machines.ant fera l'Ant Challenge
-            elif action in ("Get", "Feed"):
-                what = "Ant Challenge" if where == "Ant" else f"feeding {where}"
+            elif action == "Get":
+                what = "Ant Challenge" if where == "Ant" else where
                 self.e.warn_once(f"q{action}{where}", f"Quest objective not supported yet: {what}.")
         return ("wait", "waiting for monsters to respawn / unsupported objectives")
 
@@ -550,6 +557,12 @@ class QuestManager:
         try:
             for giver in givers:
                 kind, arg = self.check(giver)
+                if kind == "feed":                 # comme Natro : nm_Feed(QuestFeed)
+                    if self.menu_open:
+                        self.close_questlog()
+                    from .feed import feed
+                    feed(self.e, arg)
+                    kind, arg = self.check(giver)
                 if kind == "boost":
                     if self.menu_open:
                         self.close_questlog()

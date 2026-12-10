@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Quests: Feed objectives (e.g. Bucko's « Feed Blueberries »), like Natro's nm_Feed: inventory,
+  drag the item onto a bee, type 100, Feed.
+- The pictures in `assets/game/` are now published with Natrux.
 - Amulet choice for the Ant Challenge, King Beetle and Stump Snail: Keep old, Best one (reads
   both amulets with tesseract and takes the new one only if it's better on every stat, otherwise
   leaves it to you with a Discord ping) or I choose (leaves the window and pings you).
