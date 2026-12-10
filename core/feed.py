@@ -11,6 +11,49 @@ ITEMS = {"Blueberry": "Blueberry", "Blueberries": "Blueberry", "Strawberry": "St
          "Strawberries": "Strawberry", "Treat": "Treat", "Treats": "Treat", "Pineapple": "Pineapple",
          "Pineapples": "Pineapple", "Sunflower Seed": "SunflowerSeed", "Sunflower Seeds": "SunflowerSeed"}
 FEED_AMOUNT = 100      # comme Natro (le jeu s'arrête à ce que tu as)
+# nom affiché dans l'inventaire (lu par tesseract quand l'image de Natro ne colle pas, sous Sober)
+DISPLAY = {"SunflowerSeed": "Sunflower Seed"}
+
+
+def locate_item(e, f, item, top):
+    """Ordonnée (y) de l'objet dans la colonne de l'inventaire (sous `top`), ou None.
+    D'abord l'image de Natro ; sinon le titre de l'objet lu par tesseract (sous Sober les
+    lignes de l'inventaire sont plus grandes et l'image de Natro ne correspond plus)."""
+    H = f.shape[0]
+    area = e.vision.sub(f, 0, top, 306, H - top)
+    try:
+        pos = find(area, _t(f"inventory/{item}"), 10)
+    except (KeyError, OSError):                         # pas d'image de Natro pour cet objet
+        pos = None
+    if pos is not None:
+        return top + pos[1] + 40
+    from . import report
+    if not report.ocr_available():
+        return None
+    from PIL import Image
+    want = DISPLAY.get(item, item).lower()
+    x0 = 90
+    words = report.ocr_words(Image.fromarray(e.vision.sub(f, x0, top, 230, H - top).clip(0, 255)
+                                             .astype("uint8")), 11)
+    titles = [w for w in words if w[4] >= 15]           # titres : gros texte (pas la description)
+    parts = want.split()
+
+    def same(a, b):
+        a, b = a.lower().strip(" .,:"), b.lower()
+        return a == b or a.rstrip("s") == b or a == b + "s"
+
+    for w in titles:
+        if not same(w[0], parts[0]):
+            continue
+        cy = w[2] + w[4] // 2
+        row = sorted((v for v in titles if abs((v[2] + v[4] // 2) - cy) <= 14 and v[1] >= w[1]),
+                     key=lambda v: v[1])
+        # le titre commence par ce mot (rien avant lui sur la ligne) et a les mêmes mots ensuite
+        before = [v for v in titles if abs((v[2] + v[4] // 2) - cy) <= 14 and v[1] < w[1]]
+        if before or len(row) != len(parts) or not all(same(v[0], p) for v, p in zip(row, parts)):
+            continue
+        return top + cy + 18                            # l'icône, un peu sous le titre
+    return None
 
 
 def _t(name):
@@ -60,7 +103,6 @@ def inventory_search(e, item, max_scrolls=70):
     if not open_menu(e, "itemmenu"):
         e.log("[!] Couldn't open the inventory.")
         return None
-    needle = _t(f"inventory/{item}")
     for i in range(max_scrolls):
         f, W, H, oy = _geo(e)
         if f is None:
@@ -70,9 +112,9 @@ def inventory_search(e, item, max_scrolls=70):
         if find(area, _t("inventory/item"), 6) is None:      # inventaire pas (encore) affiché
             e.wait(0.1)
             continue
-        pos = find(area, needle, 10)
-        if pos is not None:
-            return 30, top + pos[1] + 40
+        y = locate_item(e, f, item, top)
+        if y is not None:
+            return 30, y
         if i == 0:
             e.scroll_at(30, oy + 200, 100)                   # tout en haut
         else:
@@ -124,11 +166,9 @@ def feed(e, food):
         if p is not None:
             feed_pos = (fx + p[0], oy + (46 * H) // 100 - 59 + p[1])
             break
-        area = e.vision.sub(f, 0, oy + 150, (54 * W) // 100 - 50, max(480, H - oy - 150))
-        p = find(area, _t(f"inventory/{item}"), 10)
-        if p is None:
+        sy = locate_item(e, f, item, oy + 150)
+        if sy is None:
             break
-        sy = oy + 150 + p[1] + 40
         drag(e, 30, sy, W // 2, (41 * H) // 100 - 10 * i)     # sur une abeille au milieu
         e.wait(0.5)
     if feed_pos is None:

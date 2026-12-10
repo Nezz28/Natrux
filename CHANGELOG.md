@@ -10,7 +10,8 @@
 - Facing away from the hives after a reset works better with a decorated hive (the detailed log
   shows the hive wall scores).
 - Quests: Feed objectives (e.g. Bucko's « Feed Blueberries »), like Natro's nm_Feed: inventory,
-  drag the item onto a bee, type 100, Feed.
+  drag the item onto a bee, type 100, Feed. Under Sober the inventory rows are bigger than Natro's
+  pictures, so the item is also found by reading its name with tesseract.
 - The pictures in `assets/game/` are now published with Natrux.
 - Amulet choice for the Ant Challenge, King Beetle and Stump Snail: Keep old, Best one (reads
   both amulets with tesseract and takes the new one only if it's better on every stat, otherwise
