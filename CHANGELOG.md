@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- « Check now » (Settings → About) always says what happened next to the button: checking,
+  up to date, update found, or why it failed (no internet, git missing, ZIP install, files changed
+  on this PC…). Before, a failure was only written in the Log, and a copy without a tracked branch
+  said « up to date » even when it wasn't. git can no longer hang on a password prompt, and a folder
+  installed with sudo no longer blocks it.
 - AFK kicks (« disconnected for being idle 20 minutes », error 278) are told apart from other
   disconnects: tesseract reads the dialog once it's detected, for the right Discord message.
 - Disconnections are seen within ~10 s: Roblox's error window (dark grey box with a white Reconnect

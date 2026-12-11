@@ -2507,8 +2507,8 @@ class App:
         small_button(row, "Check now", lambda: self.check_updates(quiet=False), width=120).pack(side="left")
         # « Update now » n'apparaît que lorsqu'une mise à jour a été trouvée
         self.about_update_btn = small_button(row, "Update now", self.update_now, primary=True, width=120)
-        self.about_update_info = label(row, "", 12)
-        self.about_update_info.pack(side="left", padx=12)
+        self.about_update_info = label(row, "", 12, justify="left", wraplength=560)
+        self.about_update_info.pack(side="left", padx=12, fill="x", expand=True)
 
         credits = Card(page, "Credits")
         credits.pack(fill="x", padx=12, pady=6)
@@ -2531,28 +2531,100 @@ class App:
 
     # ---------------- mises à jour (GitHub) ----------------
     def _git(self, *args, timeout=60):
-        return subprocess.run(["git", "-C", C.BASE_DIR, *args], capture_output=True, text=True,
-                              timeout=timeout)
+        """git sans jamais rester bloqué : pas de demande de mot de passe, messages en anglais, et
+        accepte le dossier même s'il appartient à un autre utilisateur (installé avec sudo)."""
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS="", LC_ALL="C")
+        return subprocess.run(["git", "-c", f"safe.directory={C.BASE_DIR}", "-C", C.BASE_DIR, *args],
+                              capture_output=True, text=True, timeout=timeout, env=env,
+                              stdin=subprocess.DEVNULL)
+
+    def _upstream(self):
+        """La branche GitHub à suivre : @{u}, sinon origin/<branche par défaut>, sinon origin/main."""
+        for ref in ("@{u}", "origin/HEAD", "origin/main", "origin/master"):
+            r = self._git("rev-parse", "--verify", "--quiet", ref)
+            if r.returncode == 0 and r.stdout.strip():
+                return ref
+        return None
+
+    @staticmethod
+    def _git_problem(exc_or_text):
+        """Explication lisible d'un échec de git (pour la page About et le Log)."""
+        if isinstance(exc_or_text, FileNotFoundError):
+            return "git isn't installed. Install it (sudo dnf install git), then try again."
+        if isinstance(exc_or_text, subprocess.TimeoutExpired):
+            return "GitHub didn't answer in time. Check your internet and try again."
+        text = str(exc_or_text).strip()
+        low = text.lower()
+        if any(k in low for k in ("could not resolve host", "unable to access", "network is unreachable",
+                                  "connection timed out", "failed to connect", "connection refused")):
+            return "Couldn't reach GitHub. Check your internet and try again."
+        if "dubious ownership" in low:
+            return "git refuses this folder (owned by another user). Run: sudo chown -R $USER " + C.BASE_DIR
+        if "authentication" in low or "could not read username" in low or "terminal prompts disabled" in low:
+            return "GitHub asked for a login: the address of the repository is wrong. Reinstall with git clone."
+        if "would be overwritten" in low or "local changes" in low:
+            return ("Some Natrux files were changed on this PC. To take GitHub's version: "
+                    "git checkout -- . then Update again (your settings are not touched).")
+        if "not possible to fast-forward" in low or "diverg" in low:
+            return ("This copy has its own commits. To take GitHub's version: "
+                    "git reset --hard origin/main (your settings are not touched).")
+        last = text.splitlines()[-1] if text else "git failed"
+        return last[:200]
+
+    def _about_update_text(self, text):
+        if getattr(self, "about_update_info", None) is not None:
+            try:
+                self.about_update_info.configure(text=text)
+            except tk.TclError:
+                pass
 
     def check_updates(self, quiet=False):
-        """Regarde sur GitHub s'il y a une nouvelle version (git fetch), sans rien changer."""
+        """Regarde sur GitHub s'il y a une nouvelle version (git fetch), sans rien changer.
+        Bouton « Check now » : le résultat (ou la raison de l'échec) s'affiche à côté du bouton."""
+        if getattr(self, "_checking", False):
+            return
         if not os.path.isdir(os.path.join(C.BASE_DIR, ".git")):
             if not quiet:
-                self.log("[!] Updates: this copy of Natrux wasn't installed with git clone.")
+                msg = ("This copy wasn't installed with git clone (ZIP download?), so it can't update "
+                       "itself. Reinstall it with the command in the README; copy your settings/ folder over.")
+                self._about_update_text("Can't update this copy: see the Log.")
+                self.log("[!] Updates: " + msg)
+                messagebox.showwarning(f"{APP_TITLE} — Updates", msg)
             return
+        self._checking = True
+        if not quiet:
+            self._about_update_text("Checking GitHub…")
+
+        def fail(why):
+            self.log(f"[!] Couldn't check for updates: {why}")
+            self.q.put(("call", lambda: self._about_update_text("Check failed: " + why)))
 
         def worker():
             try:
-                r = self._git("fetch", "--quiet")
+                r = self._git("fetch", "--quiet", "origin")
                 if r.returncode != 0:
-                    raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1:] or ["git fetch failed"])
-                n = int(self._git("rev-list", "--count", "HEAD..@{u}").stdout.strip() or 0)
-                log = self._git("log", "--format=• %s", "-n", "8", "HEAD..@{u}").stdout.strip()
-                head = self._git("rev-parse", "@{u}").stdout.strip()
+                    if not quiet:
+                        fail(self._git_problem(r.stderr or r.stdout))
+                    return
+                up = self._upstream()
+                if not up:
+                    if not quiet:
+                        fail("no GitHub branch found for this copy. Reinstall with git clone.")
+                    return
+                cnt = self._git("rev-list", "--count", f"HEAD..{up}")
+                if cnt.returncode != 0:
+                    if not quiet:
+                        fail(self._git_problem(cnt.stderr or cnt.stdout))
+                    return
+                n = int(cnt.stdout.strip() or 0)
+                log = self._git("log", "--format=• %s", "-n", "8", f"HEAD..{up}").stdout.strip()
+                head = self._git("rev-parse", up).stdout.strip()
             except Exception as exc:  # noqa: BLE001
                 if not quiet:
-                    self.log(f"[!] Couldn't check for updates: {exc}")
+                    fail(self._git_problem(exc))
                 return
+            finally:
+                self._checking = False
             if n:
                 self.q.put(("call", lambda: self._offer_update(n, log, head, quiet)))
             else:
@@ -2597,17 +2669,25 @@ class App:
     def update_now(self):
         if self.engine and self.engine.is_alive():
             self.log("Stop the macro first (F3).")
+            self._about_update_text("Stop the macro first (F3), then click Update now.")
             return
         self.log("Updating Natrux from GitHub…")
+        self._about_update_text("Updating…")
 
         def worker():
-            r = self._git("pull", "--ff-only", timeout=180)
+            try:
+                up = self._upstream()
+                r = (self._git("merge", "--ff-only", up, timeout=180) if up and up != "@{u}"
+                     else self._git("pull", "--ff-only", timeout=180))
+            except Exception as exc:  # noqa: BLE001
+                why = self._git_problem(exc)
+                self.log("[!] Update failed: " + why)
+                self.q.put(("call", lambda: self._about_update_text("Update failed: see the Log.")))
+                return
             if r.returncode != 0:
-                msg = (r.stderr or r.stdout).strip()
-                self.log("[!] Update failed: " + (msg.splitlines()[-1] if msg else "git pull failed"))
-                if "local changes" in msg or "would be overwritten" in msg:
-                    self.log("Files of Natrux were changed on this PC. To keep GitHub's version: "
-                             "git checkout -- . then git pull (your settings are not touched).")
+                why = self._git_problem(r.stderr or r.stdout)
+                self.log("[!] Update failed: " + why)
+                self.q.put(("call", lambda: self._about_update_text("Update failed: see the Log.")))
                 return
             self.log("Updated. Restarting Natrux…")
             self.q.put(("call", self._restart))
