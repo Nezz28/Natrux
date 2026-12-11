@@ -2,47 +2,21 @@
 
 > **Unofficial project**, not made or supported by the NatroTeam. Made by Nezz27, with Claude (Anthropic).
 
-A Bee Swarm Simulator macro for Nobara / Fedora, with Roblox running through **Sober**.
+A Bee Swarm Simulator macro for **Nobara / Fedora**, with Roblox running through **Sober**.
+It reuses **Natro Macro's paths, patterns and logic** directly, with its own interface, and can
+play in the background while you use your PC.
 
-It reuses **Natro Macro's paths, patterns and logic** directly. Natro's original `.ahk`
-files live in `natro/`, and Natrux runs them as they are:
-- all 17 fields, going there (`gtf`) and walking back (`wf`);
-- the 12 patterns: CornerXSnake, e_lol, Snake, XSnake, Squares, Diamonds, Lines, Fork,
-  Auryn, SuperCat, Slimline, Stationary;
-- Natro's default settings for each field: pattern, size, width, sprinkler position and
-  distance, camera rotation;
-- the Cannon or Walk method, the hive slot (1 to 6) and the number of bees;
-- placing Basic, Silver, Golden, Diamond and Supreme sprinklers;
-- resetting with camera alignment, converting, the hive balloon;
-- collectibles (Wealth Clock, dispensers, Ant Pass, Robo Pass) and field boosters;
-- reading the bag from the color of its bar, like Natro;
-- repeatable quests from Black Bear, Polar Bear, Bucko Bee and Riley Bee (Quests page);
-- the collecting tool clicks continuously while gathering (Hive page: Click / Hold / Off).
+<p align="center">
+  <img src="docs/screenshots/gather.png" alt="Natrux, Gather page: fields, live game view, bag, honey per hour and field settings" width="820">
+</p>
 
-Not there yet: Brown Bear and Honey Bee quests, and planters.
-
-## Screenshots
-
-### Gather
-![Gather: fields, live game view, bag, honey per hour and field settings](docs/screenshots/gather.png)
-
-### Hive
-![Hive: hive slot, movement and gear](docs/screenshots/hive.png)
-
-### Collect/Kill
-![Collect/Kill: clock, dispensers, Memory Match, bug run and bosses](docs/screenshots/collect.png)
-
-### Boost
-![Boost: field boosters, hotbar and Sticker Stack](docs/screenshots/boost.png)
-
-### Quests
-![Quests: Polar Bear, Black Bear, Bucko Bee and Riley Bee](docs/screenshots/quests.png)
-
-### Beesmas
-![Beesmas: collectibles and the Honey Wreath](docs/screenshots/beesmas.png)
-
-### Settings
-![Settings: automation, keys, Discord, look, detection, background mode, paths, log](docs/screenshots/settings.png)
+<p align="center">
+  <a href="#installation">Installation</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#common-problems">Common problems</a>
+</p>
 
 ## Installation
 
@@ -60,114 +34,135 @@ No git? Download the ZIP of the latest release on the
 [Releases page](https://github.com/Nezz28/Natrux/releases), unzip it, then run `bash install.sh`
 inside the folder.
 
-## Updating
+### Updating
+
+Natrux checks GitHub when it opens and offers the update (also in Settings → About). By hand:
 
 ```bash
 cd Natrux
 git pull
 ```
 
-Your settings (`settings/`) and recorded paths (`paths/`) are kept. Restart Natrux after updating.
-You can also save your setup first: Settings → General → **Export settings…**
+Your settings (`settings/`) and recorded paths (`paths/`) are kept. You can also save your setup
+first: Settings → General → **Export settings…** With a ZIP: download the new release and copy
+your old `settings/` and `paths/` folders into it.
 
-With a ZIP: download the new release and copy your old `settings/` and `paths/` folders into it.
+## Features
 
-### Messages from the developer
+**Gathering** — Natro's original `.ahk` files live in `natro/` and Natrux runs them as they are:
+- all 17 fields, going there (`gtf`) and walking back (`wf`), with the Cannon or Walk method;
+- the 12 patterns (CornerXSnake, e_lol, Snake, XSnake, Squares, Diamonds, Lines, Fork, Auryn,
+  SuperCat, Slimline, Stationary) and Natro's defaults for each field;
+- sprinklers (Basic to Supreme), drift compensation, hive balloon, the collecting tool
+  (Click / Hold), bag reading from its bar, speed buffs (haste, bear morph, coconut haste).
 
-Natrux (installed with `git clone`) checks GitHub when it opens and every 5 minutes. If the
-developer posted a message in `notices.json`, it shows up once in a window and in the log. Nothing
-is sent from your PC: Natrux only reads that file. To post one (maintainer):
+**Collect / Kill** — Wealth Clock, dispensers, Ant Pass and Ant Challenge, Robo Pass, Memory
+Match (Normal, Mega, Extreme, Night), Blender, Sticker Printer, bug run (spiders, ladybugs, rhinos,
+mantis, scorpions, werewolf), Vicious Bee, and the bosses: Mondo Chick, King Beetle, Stump Snail,
+Coconut Crab. For new amulets you choose: **Keep old**, **Best one** (Natrux compares both) or
+**I choose**.
 
-```bash
-python3 tools/notify.py "Title" "Message"        # add --warning for an important one, --days 3 to expire
-git add notices.json && git commit -m "Message for Natrux users" && git push
-```
+**Boost** — field boosters, Auto Field Boost, hotbar items, Sticker Stack and Wind Shrine.
 
-## Roblox settings (same as for Natro)
+**Quests** — Black Bear, Polar Bear, Bucko Bee and Riley Bee: reads the quest log, hands in
+finished quests, takes new ones, gathers where they need it (and comes back as soon as it's done),
+feeds bees exactly what's missing, gives up on fields that take too long (random petals…).
 
-- Camera mode: **Classic**, movement mode: **Default (keyboard)**.
-- Shift lock off (unless you turn it on for a field).
-- Play **in fullscreen** if you can (F11 in Sober).
+**Beesmas** — Beesmas collectibles, the snow machine, the Honey Wreath. Two Christmas themes too.
 
-## Screen capture on Wayland
+**Always running** — background mode (gamescope), reconnects on disconnects and AFK kicks, waits
+for the internet to come back, optional scheduled reconnect.
 
-On Wayland, apps can't read the screen directly. Natrux uses **PipeWire screen
-sharing**, the same method as OBS or Discord: the first time it needs the screen, KDE opens
-a "Share screen" window. Pick your screen and click **Share**. Your choice is remembered,
-so it won't ask again. To pick another screen: Settings → Detection → "Share screen again".
+**Discord** — status messages and an hourly report in the style of Natro's StatMonitor, pings
+when something needs you.
 
-If the PipeWire packages are missing (`python3-gobject`, `gstreamer1-plugins-base`,
-`pipewire-gstreamer`, installed by `install.sh`), the macro falls back to Spectacle, which is
-much slower (about 1 s per ).
+Not there yet: Brown Bear and Honey Bee quests, and planters.
+
+## Screenshots
+
+Click a picture to see it full size.
+
+| Gather | Hive |
+|:---:|:---:|
+| <a href="docs/screenshots/gather.png"><img src="docs/screenshots/gather.png" alt="Gather" width="400"></a> | <a href="docs/screenshots/hive.png"><img src="docs/screenshots/hive.png" alt="Hive" width="400"></a> |
+| **Collect/Kill** | **Boost** |
+| <a href="docs/screenshots/collect.png"><img src="docs/screenshots/collect.png" alt="Collect/Kill" width="400"></a> | <a href="docs/screenshots/boost.png"><img src="docs/screenshots/boost.png" alt="Boost" width="400"></a> |
+| **Quests** | **Beesmas** |
+| <a href="docs/screenshots/quests.png"><img src="docs/screenshots/quests.png" alt="Quests" width="400"></a> | <a href="docs/screenshots/beesmas.png"><img src="docs/screenshots/beesmas.png" alt="Beesmas" width="400"></a> |
+| **Settings** | |
+| <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" alt="Settings" width="400"></a> | |
 
 ## Getting started
 
-1. **Hive** page: your hive slot (1 = closest to the ramp), your speed
-   (Esc → stats, without boosts), your sprinkler type and your number of bees.
-2. **Settings → Detection** → "Test". Switch to Roblox, in front of your hive. If the hive and the
-   Make Honey button are detected, the macro works like Natro. Otherwise it switches to
-   blind mode (see below).
-3. **Settings → General** → "Test movement" (F8 in Roblox). If a direction is wrong, click
-   "Detect" next to that key.
-4. **Paths** page → "Test" on your field (F8 in Roblox): the macro goes there and back.
-5. **Gather** page: pick your fields (Natro's settings load automatically), then press
-   **F1** in Roblox. **F2** pauses, **F3** stops.
+1. **Roblox settings** (same as for Natro): camera mode **Classic**, movement mode **Default
+   (keyboard)**, shift lock off. Play **in fullscreen** if you can (F11 in Sober).
+2. **Hive** page: your hive slot (1 = closest to the ramp), your speed (Esc → stats, without
+   boosts), your sprinkler and your number of bees.
+3. **Settings → Detection** → "Test", in front of your hive. If the hive and the Make Honey button
+   are detected, everything works like Natro. Otherwise see Blind mode below.
+4. **Settings → Keys** → "Test movement" (F8 in Roblox). If a direction is wrong, click "Detect"
+   next to that key.
+5. **Gather** page: pick your fields (Natro's settings load by themselves), then press **F1**.
+   **F2** pauses, **F3** stops.
 
-## Blind mode (no screen detection)
+<details>
+<summary><b>More: background mode, quests, bosses, custom paths, blind mode, screen capture</b></summary>
 
-If screen capture doesn't work or is too slow, the macro keeps going with fixed timings:
-- walking paths only (the Cannon method needs to see the cannon button);
-- after a reset, as many camera rotations as you chose (Settings → Detection →
-  "Test a reset"): the camera must face away from your hive;
-- gathering for the chosen time, then converting for a fixed time.
+### Background mode (use your PC while the macro plays)
 
-## Background mode (use your PC while the macro plays)
+Settings → **Background** → **Start game in background**. Roblox (Sober) starts in its own
+virtual screen made by **gamescope** and joins Bee Swarm by itself. Keys and clicks go into that
+screen only, and the image is read from gamescope's own video stream: your keyboard and mouse
+stay free. F1 / F2 / F3 work from any window.
 
-Settings → **Background** → **Start game in background**. Roblox (Sober) starts in its
-own virtual screen made by **gamescope** and joins Bee Swarm by itself. The macro sends its keys
-and clicks into that screen only, and reads the image from gamescope's own video stream: your
-keyboard and mouse stay free. Press **F1** once Bee Swarm has loaded (F1 / F2 / F3 work from any
-window).
+- If you don't have a hive yet, the macro claims one (your slot first, otherwise the first free
+  one) and saves the slot it took.
+- The Gather page shows a live view of the game.
+- Close your normal Roblox first. Needs `gamescope` and `python3-xlib` (installed by `install.sh`).
+- If something goes wrong, the game screen's log is in `settings/gamescope.log`.
 
-- If you don't have a hive yet, the macro claims one (Hive page: your slot first, otherwise the
-  first free one) and saves the slot it took.
-- Settings → **Log** shows a live view of the game, so you can check that everything goes well.
-- Close your normal Roblox first.
-- "Show the game window" off = fully invisible (gamescope headless).
-- Needs `gamescope` and `python3-xlib` (installed by `install.sh`).
-- If something goes wrong, the log of the game screen is in `settings/gamescope.log`.
+### Quests
 
-## Quests
+Quests page: turn on the quest givers you want. Before each gather, the macro opens the quest log,
+reads your quests like Natro does, hands in finished ones, takes new ones and gathers where the
+quest needs it. While gathering, the quest log stays open and it comes back as soon as that field
+is done. Red / blue / white pollen goes to a field picked from your number of bees. For monster
+objectives, it gathers in that monster's field so your bees fight it.
 
-Quests page: turn on the quest givers you want. Before each gather, the macro opens the
-quest log (top-left menu), reads your quests like Natro does, hands in finished quests, takes
-new ones and gathers where the quest needs it (for 5 minutes by default). Red / blue / white
-pollen goes to a field picked from your number of bees (Hive page). For monster objectives,
-it gathers in that monster's field so your bees fight it.
+### Bosses and amulets
 
-To click in the game menus, the macro uses a virtual pointer (like a tablet). It works best
-with Roblox in fullscreen on your main screen.
+Collect/Kill page → **Bosses**, with Natro's paths and dodging moves: **Mondo Chick** (Buff or
+Kill), **King Beetle** (every 24 h), **Stump Snail** (every 4 days) and **Coconut Crab** (every
+36 h). Bosses are found by their health bar, so this needs screen detection. If a boss isn't
+there, it tries again 2 hours later.
 
-## Bosses
+New amulets (Ant Challenge, King Beetle, Stump Snail shell): **Keep old**, **Best one** (reads both
+and takes the new one only if it's better on every stat, otherwise asks you on Discord) or
+**I choose** (leaves the window to you). An amulet window found when the macro starts gets Keep Old.
 
-Collect/Kill page → **Bosses**, with Natro's paths and dodging moves:
+### Custom paths
 
-- **Mondo Chick** (every hour, during the first 14 minutes): *Buff* stays 2 minutes for the
-  Mondo buff, *Kill* fights it and then picks up the loot (left, right, random or not at all).
-- **King Beetle** (every 24 h), **Stump Snail** (every 4 days, fought for 10 minutes per try
-  by default) and **Coconut Crab** (every 36 h).
+If a Natro path doesn't work for you (Sober can behave a bit differently from Roblox on Windows),
+record your own: Settings → **Paths** → "Record", F8 in Roblox, walk to the field, then F9. Your
+path replaces Natro's for that field.
 
-The macro finds a boss by its health bar, so this needs screen detection. If a boss isn't
-there, it tries again 2 hours later. For new amulets (Ant, King Beetle, Stump Snail shell) you choose: Keep old, Best one (Natrux
-compares both and asks you when it's unsure) or I choose (it leaves the window and pings you).
+### Blind mode
 
-The **Beesmas** menu (Beesmas collectibles) is coming soon.
+If screen capture doesn't work or is too slow, the macro keeps going with fixed timings: walking
+paths only (the Cannon needs to see its button), a fixed number of camera turns after a reset
+(Settings → Detection → "Test a reset"), gathering for the chosen time, then converting for a
+fixed time.
 
-## Custom paths
+### Screen capture on Wayland
 
-If a Natro path doesn't work for you (Sober can behave a bit differently from Roblox on
-Windows), record your own. Paths page → "Record", F8 in Roblox, walk to the field, then
-F9. Your path replaces Natro's for that field.
+On Wayland, apps can't read the screen directly. Natrux uses **PipeWire screen sharing**, like
+OBS or Discord: the first time, KDE opens a "Share screen" window; pick your screen and click
+**Share**. Your choice is remembered. To pick another screen: Settings → Detection → "Share screen
+again". Without the PipeWire packages (`python3-gobject`, `gstreamer1-plugins-base`,
+`pipewire-gstreamer`, installed by `install.sh`), it falls back to Spectacle, which is much
+slower (about 1 s per picture).
+
+</details>
 
 ## Common problems
 
@@ -175,18 +170,19 @@ F9. Your path replaces Natro's for that field.
 |---|---|
 | "Cannot open /dev/uinput" | Run `install.sh` again, then log out and back in. |
 | F1/F2/F3 do nothing | Same thing: the `input` group isn't active yet. |
-| The character doesn't move | The Roblox window must be in front. |
-| The camera is facing the wrong way after a reset | Settings → Detection → "Test a reset". |
+| The character doesn't move | The Roblox window must be in front (or use background mode). |
+| The camera faces the wrong way after a reset | Settings → Detection → "Test a reset". |
 | Stuck at the hive, camera moving up and down | Settings → Detection → "Test": the capture should say `pipewire (Wayland)`. If not, run `install.sh` again. |
 | It misses the cannon | Use the "Walk" method (Hive page). |
 | It doesn't end up in exactly the right spot | Check the speed; otherwise record a custom path. |
+| Wrong amount typed when feeding bees | Settings → Keys → Typing numbers: "With Shift (AZERTY)". |
 
 ## Security and privacy
 
-- **No account access, no network** except the optional Discord webhook (HTTPS only), which
-  only receives short status messages. Nothing is sent anywhere else.
-- **Screen:** the macro only reads the screen you share (PipeWire) or the gamescope screen.
-  Images stay on your PC; debug screenshots go to `settings/`, which is not published (`.gitignore`).
+- **No account access.** The only network use: GitHub (updates and developer messages, read only)
+  and your optional Discord webhook (HTTPS), which only receives short status messages.
+- **Screen:** the macro only reads the screen you share (PipeWire) or the gamescope screen. Images
+  stay on your PC; debug screenshots go to `settings/`, which is not published (`.gitignore`).
 - **Keyboard permissions (important):** `install.sh` adds your user to the `input` group and lets
   it use `/dev/uinput`. That is what allows the virtual keyboard and the F1/F2/F3 hotkeys, but it
   also means **any program you run can read every key you type and simulate input**. Only run
@@ -197,12 +193,22 @@ F9. Your path replaces Natro's for that field.
 - **Your settings** (`settings/`: webhook URL, screen-sharing permission, logs) and your recorded
   paths (`paths/`) are excluded from git.
 
+## For the maintainer: messages to every user
+
+Natrux checks GitHub when it opens and every 5 minutes. A message posted in `notices.json` shows up
+once, in a window and in the log:
+
+```bash
+python3 tools/notify.py "Title" "Message"        # --warning for an important one, --days 3 to expire
+git add notices.json && git commit -m "Post a message for Natrux users" && git push
+```
+
 ## License and credits
 
 The paths, patterns and default values come from **Natro Macro** by the NatroTeam
-(https://github.com/NatroTeam/NatroMacro), under the GNU GPL v3. Natrux is therefore
-also distributed under the **GPL v3** (`LICENSE` file).
+(https://github.com/NatroTeam/NatroMacro), under the GNU GPL v3. Natrux is therefore also
+distributed under the **GPL v3** (`LICENSE` file).
 
 The interface uses the **Geist** and **Geist Mono** fonts by Vercel, under the SIL Open Font
-License (`ui/fonts/OFL.txt`). Natrux copies them to `~/.local/share/fonts/natrux` the first
-time it starts.
+License (`ui/fonts/OFL.txt`). Natrux copies them to `~/.local/share/fonts/natrux` the first time
+it starts.
