@@ -5,6 +5,12 @@
       "title": "Nouvelle version",
       "message": "Les quêtes de Bucko marchent, pense à mettre à jour !",
       "level": "info"
+    },
+    {
+      "id": "20261211-131631",
+      "title": "Title",
+      "message": "Message",
+      "level": "info"
     }
   ]
 }
