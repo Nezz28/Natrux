@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Stat Monitor: Tide Power (the Tide Popper's stacks, 1 per bubble popped, up to 500) is read from
+  the buff bar and shown in the BUFFS panel next to Tide Blessing (the wave). Its reference icon
+  was taken from a real capture (`ui/buffs/tidepower.png`); found with the right number on 6
+  captures.
 - Planters+: Natro's automatic planters, as a third mode of the Planters tab. Nectar priority with
   a minimum % each and Natro's Blue / Red / White presets, allowed planters, allowed fields (by bee
   zone), max planters, harvest every X hours / Auto / Full grown, Gather planter loot. Natrux reads

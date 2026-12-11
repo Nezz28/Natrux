@@ -21,7 +21,7 @@ ONOFF = ["jbshare", "babylove", "festivemark", "guiding"]
 BEARS = ["Brown", "Black", "Panda", "Polar", "Gummy", "Science", "Mother"]
 NECTARS = ["comforting", "motivating", "satisfying", "refreshing", "invigorating"]
 ALL_BUFFS = (["haste", "melody", "redboost", "blueboost", "whiteboost", "bear", "mondo", "blessing", "inspire",
-              "bloat", "tideblessing", "popstar"] + LINE_BUFFS + ONOFF + NECTARS)
+              "bloat", "tideblessing", "tidepower", "popstar"] + LINE_BUFFS + ONOFF + NECTARS)
 
 
 # ====================================================================== détection
@@ -210,6 +210,21 @@ def icon(name, size):
         im = _natro_image("statmonitor/" + name).convert("RGBA")
     except (KeyError, OSError):
         return None
+    return im.resize((max(int(size * S), 1),) * 2, Image.LANCZOS)
+
+
+def _ui_icon(name, size):
+    """Icône de buff prise sur une vraie capture (ui/buffs/<name>.png), sans le nombre du bas."""
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "buffs", name + ".png")
+    try:
+        im = Image.open(path).convert("RGBA")
+    except OSError:
+        return None
+    w, h = im.size
+    bg = im.getpixel((2, 2))
+    im = im.copy()
+    ImageDraw.Draw(im).rectangle((0, int(h * 0.62), w, h), fill=bg)      # efface « x163 »
     return im.resize((max(int(size * S), 1),) * 2, Image.LANCZOS)
 
 
@@ -504,20 +519,23 @@ def render(stats, a=None, b=None, version="", honey_source="", planters=None):
     sx, sy, sw, _ = STAT["buffs"]
     text(d, "BUFFS", sx, sy + 4, 64, align="c", width=sw)
     last = sb[-1][1] if sb else {}
-    for i, k in enumerate(["clock", "blessing", "bloat", "tideblessing", "mondo"]):
-        x = sx + 48 + i * (sw - 96 - 220) / 4
-        ic = icon(f"pBM{k}", 220)
+    # + Tide Power (piles du Tide Popper), que le Stat Monitor de Natro n'affiche pas
+    box_keys = ["clock", "blessing", "bloat", "tideblessing", "tidepower", "mondo"]
+    isz = 190
+    for i, k in enumerate(box_keys):
+        x = sx + 48 + i * (sw - 96 - isz) / (len(box_keys) - 1)
+        ic = icon(f"pBM{k}", isz) if k != "tidepower" else _ui_icon("tidepower", isz)
         if ic:
-            im.alpha_composite(ic, (int(x * S), int((sy + 124) * S)))
+            im.alpha_composite(ic, (int(x * S), int((sy + 139) * S)))
         d = ImageDraw.Draw(im)
         val = last.get(k, 0)
         if not val:
             shade = Image.new("RGBA", im.size, (0, 0, 0, 0))
-            ImageDraw.Draw(shade).rectangle(P(x - 1, sy + 123, x + 220, sy + 344), fill=(0, 0, 0, 0x70))
+            ImageDraw.Draw(shade).rectangle(P(x - 1, sy + 138, x + isz, sy + 139 + isz), fill=(0, 0, 0, 0x70))
             im.alpha_composite(shade)
             d = ImageDraw.Draw(im)
-        f = font(72)
-        d.text(((x + 110) * S, (sy + 254 + 45) * S), f"x{val}", font=f, fill=(255, 255, 255, 255),
+        f = font(64)
+        d.text(((x + isz / 2) * S, (sy + 139 + isz - 40) * S), f"x{val}", font=f, fill=(255, 255, 255, 255),
                anchor="mm", stroke_width=max(int(5 * S), 1), stroke_fill=(0, 0, 0, 255))
     for i, k in enumerate(NECTARS):
         x = sx + 50 + i * (sw - 100 - 200) / 4

@@ -40,11 +40,16 @@ REFS = {
     "comforting": "Comforting", "motivating": "Motivating", "satisfying": "Satisfying",
     "refreshing": "Refreshing", "invigorating": "Invigorating",
 }
+_UI_BUFFS = __import__("os").path.join(__import__("os").path.dirname(__import__("os").path.dirname(
+    __import__("os").path.abspath(__file__))), "ui", "buffs")
+# Tide Power (piles du Tide Popper, 1 par bulle éclatée, jusqu'à 500 puis Tidal Surge)
+EXTRA_REFS = {"tidepower": __import__("os").path.join(_UI_BUFFS, "tidepower.png")}
 NECTARS = ("comforting", "motivating", "satisfying", "refreshing", "invigorating")
 # piles maximales (wiki Bee Swarm Simulator) : une lecture au-delà est fausse
 MAX_STACK = {"boost": 10, "haste": 10, "focus": 10, "bombcombo": 10, "balloonaura": 10,
              "inspire": 51, "reindeerfetch": 10, "honeymark": 3, "pollenmark": 3, "clock": 4,
-             "mondo": 10, "blessing": 100, "bloat": 6, "tideblessing": 1.2, "popstar": 4.49}
+             "mondo": 10, "blessing": 100, "bloat": 6, "tideblessing": 1.2, "popstar": 4.49,
+             "tidepower": 500}
 DECIMAL = ("bloat", "tideblessing", "popstar")
 NO_NUMBER = ("melody", "babylove", "jbshare", "festivemark", "guiding", "bear") + NECTARS
 BOOST_COLORS = {"redboost": (0xe4, 0x61, 0x56), "blueboost": (0x58, 0xa4, 0xe4),
@@ -121,6 +126,16 @@ def refs():
                 out[kind] = p
             continue
         p = _prepare(rgb, al)
+        p["key"] = key
+        out[key] = p
+    # icônes que le Stat Monitor de Natro ne connaît pas, prises sur de vraies captures (ui/buffs/)
+    for key, path in EXTRA_REFS.items():
+        try:
+            im = Image.open(path).convert("RGBA").resize((SIZE, SIZE), Image.LANCZOS)
+        except OSError:
+            continue
+        a = np.asarray(im).astype(np.float32)
+        p = _prepare(a[..., :3], a[..., 3] > 200)
         p["key"] = key
         out[key] = p
     _refs = out
