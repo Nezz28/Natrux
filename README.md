@@ -19,8 +19,30 @@ files live in `natro/`, and Natrux runs them as they are:
 - repeatable quests from Black Bear, Polar Bear, Bucko Bee and Riley Bee (Quests page);
 - the collecting tool clicks continuously while gathering (Hive page: Click / Hold / Off).
 
-Not there yet: feeding bees and the Ant Challenge for quests, Brown Bear and Honey Bee
-quests, planters, real mob runs, Memory Match, Beesmas and drift compensation.
+Not there yet: Brown Bear and Honey Bee quests, and planters.
+
+## Screenshots
+
+### Gather
+![Gather: fields, live game view, bag, honey per hour and field settings](docs/screenshots/gather.png)
+
+### Hive
+![Hive: hive slot, movement and gear](docs/screenshots/hive.png)
+
+### Collect/Kill
+![Collect/Kill: clock, dispensers, Memory Match, bug run and bosses](docs/screenshots/collect.png)
+
+### Boost
+![Boost: field boosters, hotbar and Sticker Stack](docs/screenshots/boost.png)
+
+### Quests
+![Quests: Polar Bear, Black Bear, Bucko Bee and Riley Bee](docs/screenshots/quests.png)
+
+### Beesmas
+![Beesmas: collectibles and the Honey Wreath](docs/screenshots/beesmas.png)
+
+### Settings
+![Settings: automation, keys, Discord, look, detection, background mode, paths, log](docs/screenshots/settings.png)
 
 ## Installation
 
