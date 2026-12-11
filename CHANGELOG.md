@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Stat Monitor: new buff reader (`core/buffbar.py`). Natro's tiny pixel templates needed exact
+  colours and several were missing, so Focus, Bomb Combo, Balloon Aura, Inspire, Wealth Clock,
+  Bubble Bloat and the nectars always read 0 under Sober. Natrux now compares each 38 px icon of the
+  buff bar with the full Stat Monitor icons (drawing and outlines only, since the coloured background
+  empties as the buff runs out), tells red / blue / white boosts apart, reads the stack numbers
+  (« x36 », « x3.84 ») with tesseract in one pass, and gets the nectar % from the background
+  height. Tested on 7 real screenshots: every buff found, no false ones. It runs in its own thread
+  and saves `settings/debug_buffbar.png` with what it recognised.
+- Stat Monitor: the honey graphs' axis no longer shows the same value on every line
+  (« 55.5T » × 5 → 55.46T, 55.47T…).
 - « Check now » (Settings → About) always says what happened next to the button: checking,
   up to date, update found, or why it failed (no internet, git missing, ZIP install, files changed
   on this PC…). Before, a failure was only written in the Log, and a copy without a tracked branch

@@ -6,7 +6,7 @@ import threading
 import time
 
 from . import config as C
-from . import bugrun, extras, machines, memorymatch, movespeed, natro, night, report, statmon, webhook
+from . import buffbar, bugrun, extras, machines, memorymatch, movespeed, natro, night, report, statmon, webhook
 from .inputs import BTN_LEFT, code_of
 from .bosses import BossManager
 from .quests import QuestManager
@@ -977,6 +977,35 @@ class Engine(threading.Thread):
         self.jump_delay = jd
 
     # =============================================================== sac
+    def _read_buff_bar(self, ff):
+        """Barre des buffs → StatMonitor (core/buffbar.py). Garde l'image lue de temps en temps
+        (settings/debug_buffbar.png) avec ce qui a été reconnu, pour vérifier."""
+        try:
+            oy = self.vision.oy(ff)
+            found = buffbar.icons(ff, oy)
+            sv = buffbar.to_stats(found)
+            # Haste et ours : la détection de vitesse de Natrux (faite pour Sober) complète
+            if self.stats.buffs and time.time() - self.stats.buffs[-1][0] < 15:
+                mb = self.stats.buffs[-1]
+                sv["haste"] = max(sv.get("haste", 0), mb[1])
+                sv["bear"] = max(sv.get("bear", 0), mb[4])
+            self.stats.sbuffs.append((time.time(), sv))
+            self.stats.sbuffs = [x for x in self.stats.sbuffs if x[0] > time.time() - 13 * 3600]
+            seen = ", ".join(f"{ic['kind']}{'' if ic['value'] in (None, 1) else ' x' + str(ic['value'])}"
+                             for ic in found)
+            if seen != getattr(self, "_buffbar_seen", None):
+                self._buffbar_seen = seen
+                self.dlog("Buffs: " + (seen or "none recognised"))
+                if time.time() - getattr(self, "_buffbar_saved", 0) > 60:
+                    self._buffbar_saved = time.time()
+                    buffbar.save_debug(ff, oy, found, C.os.path.join(C.SETTINGS_DIR, "debug_buffbar.png"))
+        except Exception as exc:  # noqa: BLE001
+            if not getattr(self, "_buffbar_err", False):
+                self._buffbar_err = True
+                self.dlog(f"Buff bar: {type(exc).__name__}: {exc}")
+        finally:
+            self._smon_busy = False
+
     def _bag_monitor(self):
         while not self._stop_ev.is_set():
             interval = max(float(self.cfg.get("bag_check_interval_s", 1)), 0.3)
@@ -1004,24 +1033,14 @@ class Engine(threading.Thread):
                         self.night.check(f if f is not None else self.vision.frame())
                     except Exception:  # noqa: BLE001
                         pass
-                # buffs façon StatMonitor de Natro, toutes les 6 s
-                if time.time() - getattr(self, "_smon_t", 0) >= 6:
+                # buffs pour le StatMonitor, toutes les 6 s, à côté (la lecture prend ~0,3 s)
+                if (time.time() - getattr(self, "_smon_t", 0) >= 6
+                        and not getattr(self, "_smon_busy", False)):
                     self._smon_t = time.time()
-                    try:
-                        ff = f if f is not None else self.vision.frame()
-                        if ff is not None:
-                            oy = self.vision.oy(ff)
-                            sv = statmon.detect(ff[oy + 30:oy + 80])
-                            # les icônes de Natro ne collent pas toujours sous Sober : la détection
-                            # de vitesse de Natrux (faite pour Sober) complète haste et ours
-                            if self.stats.buffs and time.time() - self.stats.buffs[-1][0] < 15:
-                                mb = self.stats.buffs[-1]
-                                sv["haste"] = max(sv.get("haste", 0), mb[1])
-                                sv["bear"] = max(sv.get("bear", 0), mb[4])
-                            self.stats.sbuffs.append((time.time(), sv))
-                            self.stats.sbuffs = [x for x in self.stats.sbuffs if x[0] > time.time() - 13 * 3600]
-                    except Exception:  # noqa: BLE001
-                        pass
+                    ff = f if f is not None else self.vision.frame()
+                    if ff is not None:
+                        self._smon_busy = True
+                        threading.Thread(target=self._read_buff_bar, args=(ff,), daemon=True).start()
                 # sac et buffs toutes les 10 s, pour le rapport horaire
                 if time.time() - getattr(self, "_stat_t", 0) >= 10:
                     self._stat_t = time.time()

@@ -225,6 +225,19 @@ def fmt_number(n):
     return f"{n:.0f}"
 
 
+def fmt_axis(values):
+    """Graduations d'un axe : assez de décimales pour qu'elles soient toutes différentes (un gain
+    de 41B sur 55T donnait cinq fois « 55.5T »)."""
+    top = max((abs(float(v)) for v in values), default=0)
+    div, suf = next(((d, s) for d, s in ((1e15, "Q"), (1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K"))
+                     if top >= d), (1, ""))
+    for dec in range(0, 5):
+        out = [f"{float(v) / div:.{dec}f}{suf}" for v in values]
+        if len(set(out)) == len(out):
+            return out
+    return out
+
+
 REGIONS = {"honey/sec": (120, 120, 4080, 1080), "stats": (W0 - 1560 - 120, 120, 1560, H0 - 240),
            "backpack": (120, 240 + 1080, 4080, 678), "buffs": (120, 360 + 1758, 4080, H0 - 480 - 1758)}
 _st = REGIONS["stats"]
@@ -429,8 +442,9 @@ def render(stats, a=None, b=None, version="", honey_source="", planters=None):
         lo = min([v for _, v in pts] or [0])
         hi = max([v for _, v in pts] or [1000])
         hi = max(hi, lo + 1000)
+        axis = fmt_axis([hi - (hi - lo) * i / 4 for i in range(5)])
         for i in range(5):
-            text(d, fmt_number(hi - (hi - lo) * i / 4), gx - 310, gy + gh * i // 4 - 20, 28, align="r", width=240)
+            text(d, axis[i], gx - 310, gy + gh * i // 4 - 20, 28, align="r", width=240)
         labels = [time.strftime("%H:%M", time.localtime(a2 + (b - a2) * i / 6)) for i in range(7)]
         for i, t in enumerate(labels):
             text(d, t, gx + gw * i // 6, gy + gh + 14, 30, align="c", width=0)
