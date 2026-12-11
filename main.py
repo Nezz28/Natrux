@@ -239,6 +239,16 @@ def style_seg(seg):
     return apply
 
 
+def internet_ok():
+    """Internet marche ? (connexion à roblox.com, 5 s max)"""
+    import socket
+    try:
+        socket.create_connection(("www.roblox.com", 443), timeout=5).close()
+        return True
+    except OSError:
+        return False
+
+
 def round_image(img, size, radius=None):
     """Image arrondie (cercle par défaut) pour le logo."""
     img = img.convert("RGBA").resize((size * 4, size * 4), Image.LANCZOS)
@@ -3160,6 +3170,18 @@ class App:
             except Exception:  # noqa: BLE001
                 pass
             time.sleep(5)
+            # coupure d'internet : on attend qu'il revienne (sans compter d'essai), jusqu'à 3 h
+            told, t0 = False, time.time()
+            while not internet_ok() and time.time() - t0 < 3 * 3600:
+                if getattr(self, "_user_stopped", False):
+                    return
+                if not told:
+                    told = True
+                    self.q.put(("log", "No internet: waiting for it to come back before rejoining…"))
+                time.sleep(15)
+            if told:
+                self.q.put(("log", "Internet is back: rejoining."))
+                self._rejoins = max(0, self._rejoins - 1)
             self.q.put(("call", lambda: self.launch_game_then_start(
                 "Window" if mode == "Off" else mode)))
         threading.Thread(target=worker, daemon=True).start()

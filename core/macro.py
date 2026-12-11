@@ -209,32 +209,47 @@ class Engine(threading.Thread):
         webhook.ping(self.cfg.get("webhook_url"), self.cfg.get("discord_user_id"), message)
 
     def start_disconnect_watch(self):
-        """Toutes les 20 s, à part (sans gêner les déplacements) : la fenêtre d'erreur de Roblox
-        est-elle affichée ? Deux fois de suite → on arrête la macro pour rejoindre le serveur."""
-        if not (self.vision.available() and report.ocr_available()):
-            self.warn_once("dcwatch", "Disconnect detection needs tesseract (install.sh).")
+        """Toutes les 5 s, à part (sans gêner les déplacements) : la fenêtre d'erreur de Roblox
+        (Disconnected, AFK…) est-elle affichée ? Reconnue par ses couleurs (boîte gris foncé avec
+        un bouton blanc), et par son texte avec tesseract toutes les 20 s. Deux fois de suite → on
+        arrête la macro pour rejoindre le serveur."""
+        if not self.vision.available():
             return
+        from .vision import roblox_error_dialog
         self.disconnect_seen = False
+        ocr = report.ocr_available()
 
         def watch():
-            hits = 0
-            while not self._stop_ev.wait(20):
+            hits, n = 0, 0
+            while not self._stop_ev.wait(5):
+                n += 1
                 try:
-                    img = self.screen.grab()
-                    if img is None:
+                    f = self.vision.frame()
+                    if f is None:
                         continue
-                    reg = self.vision.region()
-                    if reg:
-                        img = img.crop(tuple(reg))
-                    W, H = img.size
-                    txt = report.ocr_text(img.crop((W // 4, H // 5, 3 * W // 4, 4 * H // 5)), 6).lower()
+                    seen = roblox_error_dialog(f)
+                    txt = ""
+                    if not seen and ocr and n % 4 == 0:
+                        from PIL import Image
+                        H, W = f.shape[:2]
+                        crop = f[H // 5:4 * H // 5, W // 4:3 * W // 4].clip(0, 255).astype("uint8")
+                        txt = report.ocr_text(Image.fromarray(crop), 6).lower()
+                        button = any(w in txt for w in ("reconnect", "leave"))
+                        reason = any(w in txt for w in ("disconnect", "error code", "kicked", "idle",
+                                                        "lost connection", "shut down", "connection"))
+                        seen = button and reason
                 except Exception:  # noqa: BLE001
                     continue
-                button = any(w in txt for w in ("reconnect", "leave"))
-                reason = any(w in txt for w in ("disconnect", "error code", "kicked", "idle",
-                                                "lost connection", "shut down", "connection"))
-                hits = hits + 1 if (button and reason) else 0
+                hits = hits + 1 if seen else 0
                 if hits >= 2:
+                    if not txt and ocr:                # pourquoi ? (« idle 20 minutes » = kick AFK)
+                        try:
+                            from PIL import Image
+                            H, W = f.shape[:2]
+                            crop = f[H // 5:4 * H // 5, W // 8:7 * W // 8].clip(0, 255).astype("uint8")
+                            txt = report.ocr_text(Image.fromarray(crop), 6).lower()
+                        except Exception:  # noqa: BLE001
+                            txt = ""
                     self.disconnect_kind = "afk" if ("idle" in txt or "afk" in txt) else "disconnect"
                     self.disconnect_seen = True
                     return

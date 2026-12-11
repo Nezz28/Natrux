@@ -444,3 +444,45 @@ class Vision:
             return None
         r, g, b = (int(v) for v in f[y, x, :3])
         return natro_bag_percent((r << 16) | (g << 8) | b)
+
+
+def _longest_run(idx, gap=3):
+    """Plus longue suite d'indices consécutifs (trous de `gap` tolérés) → (début, fin) ou None."""
+    if idx.size == 0:
+        return None
+    best, start, prev = None, idx[0], idx[0]
+    for v in list(idx[1:]) + [None]:
+        if v is None or v - prev > gap:
+            if best is None or prev - start > best[1] - best[0]:
+                best = (start, prev)
+            if v is None:
+                break
+            start = v
+        prev = v
+    return best
+
+
+def roblox_error_dialog(f):
+    """Fenêtre d'erreur de Roblox (Disconnected, kick AFK…) : boîte gris foncé (57, 59, 61) au
+    milieu de l'écran avec un bouton blanc (« Reconnect ») en bas. Par les couleurs, sans OCR."""
+    H, W = f.shape[:2]
+    x0, x1, y0, y1 = int(W * 0.2), int(W * 0.8), int(H * 0.12), int(H * 0.88)
+    a = f[y0:y1, x0:x1, :3].astype(np.int16)
+    grey = (np.abs(a[..., 0] - 57) <= 5) & (np.abs(a[..., 1] - 59) <= 5) & (np.abs(a[..., 2] - 61) <= 5)
+    r = _longest_run(np.nonzero(grey.sum(1) >= W * 0.05)[0], gap=int(H * 0.08))
+    if r is None:
+        return False
+    ry0, ry1 = r
+    bh = ry1 - ry0 + 1
+    c = _longest_run(np.nonzero(grey[ry0:ry1 + 1].sum(0) >= bh * 0.35)[0])
+    if c is None:
+        return False
+    cx0, cx1 = c
+    bw = cx1 - cx0 + 1
+    if bh < H * 0.15 or bw < W * 0.18:
+        return False
+    if grey[ry0:ry1 + 1, cx0:cx1 + 1].mean() < 0.5:
+        return False
+    low = a[ry0 + bh // 2:ry1 + 1, cx0:cx1 + 1]
+    white = (low >= 235).all(axis=2)
+    return int(white.sum()) >= bw * bh * 0.02

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- AFK kicks (« disconnected for being idle 20 minutes », error 278) are told apart from other
+  disconnects: tesseract reads the dialog once it's detected, for the right Discord message.
+- Disconnections are seen within ~10 s: Roblox's error window (dark grey box with a white Reconnect
+  button) is recognised by its colours, not only by tesseract. If the internet is down, Natrux waits
+  for it to come back (up to 3 h) before rejoining, without using up its 5 tries.
 - New Christmas themes (Settings → Appearance): « Beesmas » (pine-night green, Beesmas red, honey
   gold) and « Beesmas Red » (Beesmas red background, pine green buttons). Both have a string of
   lights under the top bar and the Christmas logo (`ui/icon_beesmas.png`).
