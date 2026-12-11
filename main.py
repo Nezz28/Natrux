@@ -74,14 +74,59 @@ APP_VERSION = "1.2"
 Engine.version = APP_VERSION
 APP_AUTHOR = "Nezz27"
 ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "icon.png")
+FESTIVE_ICON_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "icon_beesmas.png")
 
 
 def app_icon():
-    """Logo de l'application (ui/icon.png), ou l'hexagone dessiné si le fichier manque."""
+    """Logo de l'application (ui/icon.png), ou l'hexagone dessiné si le fichier manque.
+    Avec un thème Beesmas : le logo de Noël (ui/icon_beesmas.png), sinon le logo avec un bonnet."""
+    if FESTIVE:
+        try:
+            return Image.open(FESTIVE_ICON_FILE).convert("RGBA")
+        except OSError:
+            pass
     try:
-        return Image.open(ICON_FILE).convert("RGBA")
+        img = Image.open(ICON_FILE).convert("RGBA")
     except OSError:
-        return hexagon(256, HONEY, ON_HONEY)
+        img = hexagon(256, HONEY, ON_HONEY)
+    return with_santa_hat(img) if FESTIVE else img
+
+
+def with_santa_hat(img):
+    """Pose un bonnet de Noël en haut à droite du logo (dessiné en 4x puis réduit)."""
+    S = 1024
+    base = img.convert("RGBA").resize((S, S), Image.LANCZOS)
+    hat = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(hat)
+    # bonnet rouge qui retombe vers la droite
+    d.polygon([(390, 175), (610, 12), (830, 40), (935, 195), (800, 205)], fill="#d7263d")
+    d.polygon([(610, 12), (830, 40), (890, 140), (745, 80)], fill="#b01c30")
+    # bord en fourrure blanche (au-dessus des yeux)
+    d.rounded_rectangle([350, 150, 870, 245], radius=48, fill="#fff8ee")
+    # pompon
+    d.ellipse([885, 135, 1005, 255], fill="#fff8ee")
+    hat = hat.rotate(-10, resample=Image.BICUBIC, center=(620, 150))
+    base.alpha_composite(hat)
+    return base.resize(img.size, Image.LANCZOS)
+
+
+def draw_lights(canvas):
+    """Guirlande lumineuse (fixe : pas d'animation) en travers de la fenêtre, thème Beesmas."""
+    canvas.delete("all")
+    w = max(canvas.winfo_width(), 50)
+    h = int(canvas.cget("height"))
+    colors = ["#d7263d", "#f2c14e", "#63d690", "#7cc7ff", "#fff8ee"]
+    step, sag = 46, 5
+    pts = []
+    for x in range(-step, w + step, step // 2):
+        k = (x % step) / step
+        pts += [x, 3 + sag * 4 * k * (1 - k)]
+    canvas.create_line(*pts, fill=BORDER_2, width=2, smooth=True)
+    for i, x in enumerate(range(step // 2, w, step)):
+        y = 3 + sag
+        c = colors[i % len(colors)]
+        canvas.create_oval(x - 4, y + 1, x + 4, y + 11, fill=c, outline="")
+        canvas.create_rectangle(x - 2, y - 1, x + 2, y + 2, fill=MUTED, outline="")
 
 # ---------- Thèmes ----------
 # Chaque thème donne une couleur à chaque rôle. Le thème choisi (Settings → General) est
@@ -93,14 +138,34 @@ THEMES = {
         TEXT="#fafafa", MUTED="#a1a1aa", GREEN="#4ade80", GREEN_BG="#122a1b", RED="#f87171",
         RED_BG="#2c1515", ON_HONEY="#09090b", SEL="#fafafa", SEL_HOVER="#e4e4e7", ON_SEL="#09090b",
         GOLD_BG="#3b3210", START="#facc15", START_HOVER="#fde047", ON_START="#09090b",
-        LIVE_BG="#17171b", BAR="#2a2a30", KNOB="#fafafa", KNOB_HOVER="#ffffff", APPEARANCE="dark"),
+        LIVE_BG="#17171b", BAR="#2a2a30", KNOB="#fafafa", KNOB_HOVER="#ffffff", APPEARANCE="dark",
+        FESTIVE=False),
     "Frutiger Aero": dict(
         BG="#cde8f9", SIDEBAR="#f5fbff", CARD="#f5fbff", CARD_2="#e1f1fb", BORDER="#93c6e8",
         BORDER_2="#7fbde4", HONEY="#1a94e0", HONEY_HOVER="#46b2f2", HONEY_DARK="#d3ecfb",
         TEXT="#0e2e4a", MUTED="#3a6383", GREEN="#2f8a0f", GREEN_BG="#dcf4ca", RED="#c62f24",
         RED_BG="#fde3e0", ON_HONEY="#ffffff", SEL="#1a94e0", SEL_HOVER="#46b2f2", ON_SEL="#ffffff",
         GOLD_BG="#d3ecfb", START="#4fb31a", START_HOVER="#6cc932", ON_START="#ffffff",
-        LIVE_BG="#dbeefa", BAR="#b9dcf2", KNOB="#ffffff", KNOB_HOVER="#ffffff", APPEARANCE="light"),
+        LIVE_BG="#dbeefa", BAR="#b9dcf2", KNOB="#ffffff", KNOB_HOVER="#ffffff", APPEARANCE="light",
+        FESTIVE=False),
+    # Noël dans Bee Swarm : nuit de sapin, rouge Beesmas, or du miel, neige
+    "Beesmas": dict(
+        BG="#0a1611", SIDEBAR="#11241b", CARD="#11241b", CARD_2="#173126", BORDER="#24463a",
+        BORDER_2="#356251", HONEY="#f2c14e", HONEY_HOVER="#f7d27a", HONEY_DARK="#3a2d0f",
+        TEXT="#fff8ee", MUTED="#a8c4b5", GREEN="#63d690", GREEN_BG="#123323", RED="#ff6f6f",
+        RED_BG="#3b1517", ON_HONEY="#1a1205", SEL="#d7263d", SEL_HOVER="#e94a5d", ON_SEL="#fff8ee",
+        GOLD_BG="#3a2d0f", START="#d7263d", START_HOVER="#e94a5d", ON_START="#fff8ee",
+        LIVE_BG="#0e1e17", BAR="#21402f", KNOB="#fff8ee", KNOB_HOVER="#ffffff", APPEARANCE="dark",
+        FESTIVE=True),
+    # la même fête, sur fond rouge Beesmas (vert sapin pour ce qui est choisi)
+    "Beesmas Red": dict(
+        BG="#4a0e17", SIDEBAR="#5d1420", CARD="#5d1420", CARD_2="#701b29", BORDER="#8a2a3b",
+        BORDER_2="#a83d50", HONEY="#f2c14e", HONEY_HOVER="#f7d27a", HONEY_DARK="#4f3510",
+        TEXT="#fff5ec", MUTED="#f1c6c6", GREEN="#8ff0b0", GREEN_BG="#1f4a2c", RED="#ffc2c2",
+        RED_BG="#300810", ON_HONEY="#2a0a0e", SEL="#2f8a45", SEL_HOVER="#3ea457", ON_SEL="#fff5ec",
+        GOLD_BG="#4f3510", START="#2f8a45", START_HOVER="#3ea457", ON_START="#fff5ec",
+        LIVE_BG="#410c14", BAR="#7a2232", KNOB="#fff5ec", KNOB_HOVER="#ffffff", APPEARANCE="dark",
+        FESTIVE=True),
 }
 THEME_NAMES = list(THEMES)
 
@@ -186,6 +251,10 @@ def round_image(img, size, radius=None):
 
 BAG_RING = 72          # taille de l'anneau du sac (page Gather)
 HONEY_BARS_H = 34      # hauteur des barres du miel par heure
+
+
+# résolutions du mode arrière-plan
+BG_RESOLUTIONS = ["1280x720", "1600x900", "1920x1080", "2560x1440"]
 
 
 def ring_image(pct, size=150, width=12):
@@ -544,6 +613,8 @@ class App:
     def __init__(self, root):
         self.root = root
         self.cfg = C.load()
+        if self.cfg.get("bg_resolution") not in BG_RESOLUTIONS:
+            self.cfg["bg_resolution"] = "1280x720"          # taille retirée (144p, 4K, 8K, 16K)
         self.q = queue.Queue()
         self.engine = None
         self.pending = None
@@ -686,7 +757,7 @@ class App:
 
         # ---- barre du haut : logo · menus · état et boutons ----
         top = ctk.CTkFrame(self.root, fg_color="transparent")
-        top.pack(fill="x", padx=16, pady=(16, 0))
+        top.pack(fill="x", padx=16, pady=(12 if FESTIVE else 16, 0))
         brand = ctk.CTkFrame(top, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
         brand.pack(side="left")
         self._logo_img = ctk.CTkImage(round_image(app_icon(), 64), size=(32, 32))
@@ -723,6 +794,11 @@ class App:
             # assez loin du bord arrondi : sinon les coins carrés du bouton dépassent (thèmes clairs)
             b.pack(side="left", padx=(9 if key == "gather" else 0, 9 if key == "settings" else 0), pady=5)
             self.nav_buttons[key] = b
+
+        if FESTIVE:                                    # thème Beesmas : guirlande sous la barre
+            lights = tk.Canvas(self.root, height=16, bg=BG, highlightthickness=0, bd=0)
+            lights.pack(fill="x", padx=16, pady=(4, 0))
+            lights.bind("<Configure>", lambda e: draw_lights(lights))
 
         # ---- zone principale ----
         main = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
@@ -2042,7 +2118,7 @@ class App:
         pics = Card(page, "Game images (optional)", (
             "Put your own Bee Swarm pictures in these folders, named after what they show "
             "(e.g. “Sunflower.png”, “Wealth Clock.png”, “King Beetle.png”, “Polar Bear.png”). Natrux "
-            "shows them instead of its drawn icons. They stay on your PC and are never published."))
+            "shows them instead of its drawn icons."))
         pics.pack(fill="x", padx=12, pady=6)
         prow = ctk.CTkFrame(pics.body, fg_color="transparent")
         prow.pack(fill="x")
@@ -2255,8 +2331,7 @@ class App:
         row = ctk.CTkFrame(bg.body, fg_color="transparent")
         row.pack(fill="x")
         for title, make in [
-            ("Game resolution", lambda m: self.option(m, self.cfg, "bg_resolution",
-                                                      ["1280x720", "1600x900", "1920x1080", "2560x1440"], 130)),
+            ("Game resolution", lambda m: self.option(m, self.cfg, "bg_resolution", BG_RESOLUTIONS, 130)),
         ]:
             cell = ctk.CTkFrame(row, fg_color="transparent")
             cell.pack(side="left", padx=(0, 26))
@@ -2848,10 +2923,9 @@ class App:
         if missing:
             messagebox.showerror(APP_TITLE, "Background mode needs:\n• " + "\n• ".join(missing))
             return
-        try:
-            w, h = (int(v) for v in self.cfg.get("bg_resolution", "1280x720").split("x"))
-        except ValueError:
-            w, h = 1280, 720
+        if self.cfg.get("bg_resolution") not in BG_RESOLUTIONS:
+            self.cfg["bg_resolution"] = "1280x720"          # taille retirée (144p, 4K, 8K, 16K)
+        w, h = (int(v) for v in self.cfg["bg_resolution"].split("x"))
         try:
             url = background.join_link(self.cfg.get("private_server", ""))
         except ValueError as exc:
