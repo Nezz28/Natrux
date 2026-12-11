@@ -179,7 +179,7 @@ slower (about 1 s per picture).
 
 ## Security and privacy
 
-- **No account access.** The only network use: GitHub (updates and developer messages, read only)
+- **No account access.** The only network use: GitHub (updates, read only)
   and your optional Discord webhook (HTTPS), which only receives short status messages.
 - **Screen:** the macro only reads the screen you share (PipeWire) or the gamescope screen. Images
   stay on your PC; debug screenshots go to `settings/`, which is not published (`.gitignore`).
@@ -192,16 +192,6 @@ slower (about 1 s per picture).
   Still, only use path/pattern files from sources you trust.
 - **Your settings** (`settings/`: webhook URL, screen-sharing permission, logs) and your recorded
   paths (`paths/`) are excluded from git.
-
-## For the maintainer: messages to every user
-
-Natrux checks GitHub when it opens and every 5 minutes. A message posted in `notices.json` shows up
-once, in a window and in the log:
-
-```bash
-python3 tools/notify.py "Title" "Message"        # --warning for an important one, --days 3 to expire
-git add notices.json && git commit -m "Post a message for Natrux users" && git push
-```
 
 ## License and credits
 

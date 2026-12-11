@@ -2534,9 +2534,8 @@ class App:
         return subprocess.run(["git", "-C", C.BASE_DIR, *args], capture_output=True, text=True,
                               timeout=timeout)
 
-    def check_updates(self, quiet=False, updates=True):
-        """Regarde sur GitHub s'il y a une nouvelle version (git fetch), sans rien changer.
-        Lit aussi les messages pour tous les utilisateurs (notices.json sur GitHub)."""
+    def check_updates(self, quiet=False):
+        """Regarde sur GitHub s'il y a une nouvelle version (git fetch), sans rien changer."""
         if not os.path.isdir(os.path.join(C.BASE_DIR, ".git")):
             if not quiet:
                 self.log("[!] Updates: this copy of Natrux wasn't installed with git clone.")
@@ -2547,11 +2546,6 @@ class App:
                 r = self._git("fetch", "--quiet")
                 if r.returncode != 0:
                     raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1:] or ["git fetch failed"])
-                notes = self._git("show", "@{u}:notices.json")
-                if notes.returncode == 0:
-                    self.q.put(("call", lambda t=notes.stdout: self._show_notices(t)))
-                if not updates:
-                    return
                 n = int(self._git("rev-list", "--count", "HEAD..@{u}").stdout.strip() or 0)
                 log = self._git("log", "--format=• %s", "-n", "8", "HEAD..@{u}").stdout.strip()
                 head = self._git("rev-parse", "@{u}").stdout.strip()
@@ -2569,35 +2563,10 @@ class App:
 
     def _update_watch(self):
         """Natrux ouvert : on revérifie GitHub toutes les 5 minutes, pour proposer la mise à jour
-        dès qu'une nouvelle version est poussée (et afficher les nouveaux messages)."""
-        self.check_updates(quiet=True, updates=self.cfg.get("update_check", True))
+        dès qu'une nouvelle version est poussée (si l'option est activée)."""
+        if self.cfg.get("update_check", True):
+            self.check_updates(quiet=True)
         self.root.after(5 * 60 * 1000, self._update_watch)
-
-    def _show_notices(self, text):
-        """Messages envoyés à tous les utilisateurs de Natrux (notices.json sur GitHub, écrit avec
-        tools/notify.py). Chacun n'est montré qu'une fois ; « until » (AAAA-MM-JJ) le fait expirer."""
-        import datetime
-        import json
-        try:
-            notices = json.loads(text).get("notices", [])
-        except (ValueError, AttributeError):
-            return
-        seen = self.cfg.setdefault("seen_notices", [])
-        today = datetime.date.today().isoformat()
-        for n in notices:
-            nid = str(n.get("id", ""))
-            if not nid or nid in seen:
-                continue
-            seen.append(nid)
-            if n.get("until") and str(n["until"]) < today:
-                continue
-            title = str(n.get("title") or "Natrux")
-            msg = str(n.get("message") or "")
-            self.log(f"📢 {title}: {msg}")
-            box = messagebox.showwarning if n.get("level") == "warning" else messagebox.showinfo
-            box(f"{APP_TITLE} — {title}", msg)
-        del seen[:-200]
-        self.save_now()
 
     def _no_update(self):
         for w in (getattr(self, "about_update_btn", None),):
