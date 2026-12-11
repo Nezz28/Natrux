@@ -533,6 +533,18 @@ class Engine(threading.Thread):
         if area.shape[0] < movespeed.AREA_H:
             return base
         b = movespeed.buffs(area)
+        if not b[0]:
+            # fin de Haste : le fond gris clair de l'icône s'est vidé et la lecture de Natro ne la
+            # voit plus ; on cherche le dessin du bonhomme (≈ 5 ms, relu au plus 4 fois par seconde)
+            last_t, last_v = getattr(self, "_haste_fb", (-1.0, (0, False)))
+            if self.clock - last_t >= 0.25:
+                try:
+                    last_v = buffbar.haste(f, self.vision.oy(f))
+                except Exception:  # noqa: BLE001
+                    last_v = (0, False)
+                self._haste_fb = (self.clock, last_v)
+            if last_v[0]:
+                b = (last_v[0], b[1] or last_v[1]) + tuple(b[2:])
         # Le cadre gris clair « E … » (boutique, distributeur) ressemble à l'icône de haste :
         # tant qu'il est affiché, on garde la haste lue juste avant.
         try:

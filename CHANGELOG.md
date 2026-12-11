@@ -10,6 +10,10 @@
   (« x36 », « x3.84 ») with tesseract in one pass, and gets the nectar % from the background
   height. Tested on 7 real screenshots: every buff found, no false ones. It runs in its own thread
   and saves `settings/debug_buffbar.png` with what it recognised.
+- Walking speed: Haste is still counted at the end of the buff, when the icon's light-grey
+  background has emptied (it was read as no Haste, so Natrux walked too far). Natrux then looks for
+  the running-man drawing (a few ms, at most 4 times a second); stacks x2–x10 still use Natro's
+  digits, no number = x1.
 - Stat Monitor: the honey graphs' axis no longer shows the same value on every line
   (« 55.5T » × 5 → 55.46T, 55.47T…).
 - « Check now » (Settings → About) always says what happened next to the button: checking,
