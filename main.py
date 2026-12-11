@@ -63,6 +63,7 @@ from core import natro
 from core import background, pwcapture
 from core import bosses, bugrun, extras, machines, memorymatch, night, webhook
 from core import quests as Q
+from core import planters as P
 from core.icons import GAME_DIR, badge_icon, field_icon, game_icon, has_game_pictures
 from core.inputs import InputListener, VirtualKeyboard, pretty
 from core.macro import Engine
@@ -323,6 +324,7 @@ CARD_PICS = {
     "Vicious Bee (Stinger Hunt)": "Vicious Bee", "Sticker Stack": "Sticker Stack",
     "Wind Shrine": "Wind Shrine", "Auto Field Boost": "Free field booster", "Bosses": "King Beetle",
     "Beesmas": "Beesmas", "Repeatable quests": "Black Bear", "Quest gathering": "page:gather",
+    "Planters": "PlanterOfPlenty",
     "Hotbar": "Hotbar", "Built-in Natro paths": "NatroLogo", "Test detection": "Focus",
     "Game area": "Screen", "Bag reading": "bag", "Without detection (blind mode)": "Paths",
     "Automation": "General", "Timing": "Timer", "Backup": "Log", "Theme": "Appearance",
@@ -615,6 +617,7 @@ class App:
         ("hive", "Hive", "Hive slot, movement, gear"),
         ("collect", "Collect/Kill", "Clock, dispensers, bosses and your own collectibles"),
         ("boost", "Boost", "Field boosters and hotbar items"),
+        ("planters", "Planters", "Plant and harvest your planters — like Natro's manual planters"),
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
         ("beesmas", "Beesmas", "Beesmas collectibles and the Honey Wreath — like Natro"),
         ("settings", "Settings", "Keys, Discord, look, detection, background mode, paths, log and updates"),
@@ -833,6 +836,7 @@ class App:
             "collect": self._page_collect,
             "boost": lambda p: (self._page_boost(p), self._page_hotbar(p), self._boost_extras(p)),
             "quests": self._page_quests, "beesmas": self._page_beesmas,
+            "planters": self._page_planters,
             "settings": self._page_settings,
         }
         self.scrollables = []
@@ -1802,6 +1806,258 @@ class App:
             text = st.get("progress") or ("Not checked yet" if st.get("enabled") else "Off")
             if lab.cget("text") != text:
                 lab.configure(text=text, text_color=TEXT if st.get("enabled") else MUTED)
+
+    # ---------------- page Planteurs ----------------
+    # Même disposition que l'onglet Planters de Natro (mode Manual) : une ligne par emplacement
+    # (S1, S2, S3), une colonne par cycle (Cycle #1 à #3, pages pour aller jusqu'à 9), et à droite
+    # le cycle en cours de chaque emplacement, le butin et « Harvest every ».
+    def _page_planters(self, page):
+        pc = P.migrate(self.cfg.setdefault("planters", P.default_cfg()))
+        self.planter_page_no = 0
+        top = Card(page, "Planters", (
+            "Like Natro's manual planters. The game lets you place 3 planters at once: one line per "
+            "planter. Natrux takes them from your inventory (no hotbar needed) and places them on the "
+            "field. Each line goes through its cycles in order: when its planter is harvested, the next "
+            "cycle's planter is placed. Only cycle #1 is needed. Full = harvested when full grown, "
+            "Timed = after « Harvest every ». Needs screen detection."))
+        top.pack(fill="x", padx=12, pady=6)
+        row = ctk.CTkFrame(top.body, fg_color="transparent")
+        row.pack(fill="x", pady=(4, 0))
+        label(row, "Mode", 12).pack(side="left", padx=(0, 10))
+        self.segmented(row, pc, "mode", ["Off", "Manual"], width=180).pack(side="left")
+        label(row, "Planters+ (automatic, by nectar): not in Natrux yet", 11).pack(side="left", padx=16)
+
+        body = ctk.CTkFrame(page, fg_color="transparent")
+        body.pack(fill="x", padx=6, pady=0)
+        body.grid_columnconfigure(0, weight=13, uniform="pb")
+        body.grid_columnconfigure(1, weight=5, uniform="pb")
+        # --- grille des cycles
+        grid_card = ctk.CTkFrame(body, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER)
+        grid_card.grid(row=0, column=0, padx=6, pady=6, sticky="nsew")
+        bar = ctk.CTkFrame(grid_card, fg_color="transparent")
+        bar.pack(fill="x", padx=14, pady=(12, 0))
+        label(bar, "Cycles", 13, TEXT, True).pack(side="left")
+        small_button(bar, "›", lambda: self._planter_page(1), width=28).pack(side="right")
+        self.planter_page_label = label(bar, "", 12, TEXT)
+        self.planter_page_label.pack(side="right", padx=6)
+        small_button(bar, "‹", lambda: self._planter_page(-1), width=28).pack(side="right")
+        self.planter_grid = ctk.CTkFrame(grid_card, fg_color="transparent")
+        self.planter_grid.pack(fill="both", expand=True, padx=12, pady=(6, 12))
+        # --- colonne de droite
+        side = ctk.CTkFrame(body, fg_color="transparent")
+        side.grid(row=0, column=1, padx=6, pady=6, sticky="nsew")
+        opts = ctk.CTkFrame(side, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER)
+        opts.pack(fill="x")
+        inner = ctk.CTkFrame(opts, fg_color="transparent")
+        inner.pack(fill="x", padx=14, pady=12)
+        label(inner, "Current cycle", 13, TEXT, True).pack(anchor="w", pady=(0, 6))
+        self.planter_cycle_labels = []
+        for i in range(3):
+            r = ctk.CTkFrame(inner, fg_color="transparent")
+            r.pack(fill="x", pady=2)
+            label(r, f"Planter {i + 1}", 12, TEXT).pack(side="left")
+            small_button(r, "›", lambda n=i: self._planter_cycle_step(n, 1), width=28).pack(side="right")
+            lab = label(r, "", 13, HONEY, True, width=34)
+            lab.pack(side="right", padx=4)
+            small_button(r, "‹", lambda n=i: self._planter_cycle_step(n, -1), width=28).pack(side="right")
+            self.planter_cycle_labels.append(lab)
+        ctk.CTkFrame(inner, fg_color=BORDER, height=1).pack(fill="x", pady=10)
+        self.switch(inner, pc, "loot", "Gather planter loot").pack(anchor="w")
+        ctk.CTkFrame(inner, fg_color=BORDER, height=1).pack(fill="x", pady=10)
+        hr = ctk.CTkFrame(inner, fg_color="transparent")
+        hr.pack(fill="x")
+        label(hr, "Harvest every", 12, TEXT).pack(side="left")
+        small_button(hr, "›", lambda: self._planter_interval(1), width=28).pack(side="right")
+        self.planter_interval_label = label(hr, "", 13, HONEY, True, width=70)
+        self.planter_interval_label.pack(side="right", padx=4)
+        small_button(hr, "‹", lambda: self._planter_interval(-1), width=28).pack(side="right")
+        label(inner, "For « Timed » cycles.", 11).pack(anchor="w", pady=(4, 0))
+        # --- ce qui est posé maintenant
+        now = ctk.CTkFrame(side, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER)
+        now.pack(fill="x", pady=(12, 0))
+        inner = ctk.CTkFrame(now, fg_color="transparent")
+        inner.pack(fill="x", padx=14, pady=12)
+        label(inner, "Planted now", 13, TEXT, True).pack(anchor="w", pady=(0, 6))
+        self.planter_state_labels = []
+        for i in range(3):
+            r = ctk.CTkFrame(inner, fg_color=CARD_2, corner_radius=12)
+            r.pack(fill="x", pady=3)
+            pic = ctk.CTkLabel(r, text="")
+            pic.pack(side="left", padx=(8, 6), pady=6)
+            lab = ctk.CTkLabel(r, text="", font=font(11), text_color=MUTED, justify="left", anchor="w")
+            lab.pack(side="left", fill="x", expand=True)
+            b = ctk.CTkFrame(inner, fg_color="transparent")
+            b.pack(fill="x", pady=(0, 4))
+            small_button(b, "Harvest next", lambda n=i: self._planter_action(n, "harvest"),
+                         width=96).pack(side="left")
+            small_button(b, "Forget", lambda n=i: self._planter_action(n, "forget"), danger=True,
+                         width=64).pack(side="left", padx=6)
+            self.planter_state_labels.append((lab, pic))
+        self._planter_build_grid()
+        self._refresh_planters()
+
+    def _planter_cycle(self, i, k):
+        """Cycle n° k (0 à 8) de l'emplacement i, créé vide au besoin."""
+        cycles = self.cfg["planters"]["slots"][i].setdefault("cycles", [])
+        while len(cycles) <= k:
+            cycles.append({"planter": "", "field": "", "harvest": "Full"})
+        c = cycles[k]
+        c.setdefault("harvest", "Full")
+        return c
+
+    @staticmethod
+    def _cycle_ok(c):
+        return bool(c and P.pid_of(c.get("planter", "")) in P.PLANTERS.values() and c.get("field") in P.NECTAR)
+
+    def _planter_build_grid(self):
+        g = self.planter_grid
+        for w in g.winfo_children():
+            w.destroy()
+        pg = self.planter_page_no
+        for col in range(4):
+            g.grid_columnconfigure(col, weight=0 if col == 0 else 1, uniform=None if col == 0 else "pc")
+        self.planter_page_label.configure(text=f"Page {pg + 1} / 3")
+        for col in range(3):
+            label(g, f"Cycle #{pg * 3 + col + 1}", 13, TEXT, True).grid(row=0, column=col + 1, pady=(0, 6))
+        slots = self.cfg["planters"]["slots"]
+        for i in range(3):
+            name = ctk.CTkFrame(g, fg_color="transparent")
+            name.grid(row=i + 1, column=0, sticky="nw", padx=(0, 8), pady=4)
+            ctk.CTkLabel(name, text=f"{i + 1}", width=34, height=34, corner_radius=10,
+                         fg_color=HONEY_DARK, text_color=HONEY, font=font(14, True)).pack(anchor="w", pady=(8, 0))
+            label(name, "Planter", 10, MUTED).pack(anchor="w", pady=(2, 0))
+            cycles = slots[i].get("cycles", [])
+            for col in range(3):
+                k = pg * 3 + col
+                prev_ok = k == 0 or (k - 1 < len(cycles) and self._cycle_ok(cycles[k - 1])
+                                     and all(self._cycle_ok(c) for c in cycles[:k]))
+                c = cycles[k] if k < len(cycles) else {"planter": "", "field": "", "harvest": "Full"}
+                cell = ctk.CTkFrame(g, fg_color=CARD_2, corner_radius=12, border_width=1,
+                                    border_color=HONEY if self._planter_is_next(i, k) else BORDER)
+                cell.grid(row=i + 1, column=col + 1, padx=4, pady=4, sticky="nsew")
+                self._planter_cell(cell, i, k, c, prev_ok)
+
+    def _planter_is_next(self, i, k):
+        pc = self.cfg["planters"]
+        n = sum(1 for _ in self._valid_cycles(i))
+        return n > 1 and pc.get("next", [0, 0, 0])[i] % n == k
+
+    def _valid_cycles(self, i):
+        for c in self.cfg["planters"]["slots"][i].get("cycles", [])[:P.MAX_CYCLES]:
+            if not self._cycle_ok(c):
+                return
+            yield c
+
+    def _planter_cell(self, cell, i, k, c, enabled):
+        state = "normal" if enabled else "disabled"
+        holder = {"planter": c.get("planter") or "None", "field": c.get("field") or "None",
+                  "harvest": c.get("harvest", "Full")}
+
+        def changed(key):
+            def go():
+                cy = self._planter_cycle(i, k)
+                v = holder[key]
+                cy[key] = "" if v == "None" else v
+                if key == "planter" and cy["planter"] and not cy.get("field"):
+                    used = {x.get("field") for s in self.cfg["planters"]["slots"] for x in s.get("cycles", [])}
+                    cy["field"] = next((f for f in P.FIELDS if f not in used), "")
+                self.schedule_save()
+                self.root.after(10, self._planter_build_grid)
+            return go
+        pic = ctk.CTkLabel(cell, text="")
+        pid = P.pid_of(holder["planter"])
+        img = game_icon(pid, 48) if pid in P.PLANTERS.values() else None
+        if img is not None:
+            pic.configure(image=ctk.CTkImage(img, size=(24, 24)))
+            pic.place(relx=1.0, x=-8, y=8, anchor="ne")
+        for key, values in (("planter", ["None"] + P.PLANTER_NAMES), ("field", ["None"] + P.FIELDS)):
+            m = self.option(cell, holder, key, values, width=100, command=changed(key), bg=CARD)
+            m.configure(dynamic_resizing=False, state=state)
+            m.pack(fill="x", padx=(8, 40) if key == "planter" else 8, pady=(8 if key == "planter" else 4, 0))
+        seg = self.segmented(cell, holder, "harvest", ["Full", "Timed"], command=changed("harvest"))
+        seg.configure(state=state, height=28)
+        seg.pack(fill="x", padx=8, pady=(6, 4))
+        tip = ""
+        if self._cycle_ok(c):
+            f, p_ = c["field"], P.pid_of(c["planter"])
+            nb, sb, h = P.grow_table().get(f, {}).get(p_, (1, 1, 0))
+            tip = f"{P.hours_text(h)} · nectar ×{nb:g} · ×{sb:g}"
+            best = P.best_for(f)
+            if best and best[0] != p_:
+                tip += f"\nBest here: {P.name_of(best[0])}"
+        elif not enabled:
+            tip = "Fill the cycle before"
+        label(cell, tip, 10, MUTED, justify="left").pack(anchor="w", padx=10, pady=(0, 6))
+
+    def _planter_page(self, d):
+        self.planter_page_no = (self.planter_page_no + d) % 3
+        self._planter_build_grid()
+
+    def _planter_cycle_step(self, i, d):
+        n = sum(1 for _ in self._valid_cycles(i))
+        if not n:
+            return
+        nxt = self.cfg["planters"].setdefault("next", [0, 0, 0])
+        nxt[i] = (nxt[i] + d) % n
+        self.schedule_save()
+        self._planter_build_grid()
+        self._refresh_planters()
+
+    def _planter_interval(self, d):
+        pc = self.cfg["planters"]
+        vals = P.INTERVALS
+        cur = vals.index(pc.get("harvest_every")) if pc.get("harvest_every") in vals else 2
+        pc["harvest_every"] = vals[min(max(cur + d, 0), len(vals) - 1)]
+        self.schedule_save()
+        self._refresh_planters()
+
+    def _planter_action(self, i, what):
+        st = self.cfg.get("planters_state") or [None] * 3
+        if i >= len(st) or not st[i]:
+            return
+        if what == "harvest":
+            P.harvest_now(self.cfg, i)
+            self.log(f"Planters: planter {i + 1} will be harvested at the next planter check.")
+        else:
+            P.forget(self.cfg, i)
+            self.log(f"Planters: planter {i + 1} forgotten (Natrux thinks it isn't placed now).")
+        self.schedule_save()
+        self._refresh_planters()
+
+    def _refresh_planters(self):
+        labs = getattr(self, "planter_state_labels", None)
+        if not labs:
+            return
+        pc = self.cfg.get("planters", {})
+        for i, lab in enumerate(getattr(self, "planter_cycle_labels", [])):
+            n = sum(1 for _ in self._valid_cycles(i))
+            t = f"{pc.get('next', [0, 0, 0])[i] % n + 1}" if n else "–"
+            if lab.cget("text") != t:
+                lab.configure(text=t)
+        iv = getattr(self, "planter_interval_label", None)
+        if iv is not None and iv.cget("text") != pc.get("harvest_every", "2 hours"):
+            iv.configure(text=pc.get("harvest_every", "2 hours"))
+        st = (self.cfg.get("planters_state") or []) + [None, None, None]
+        now = time.time()
+        if not hasattr(self, "_planter_pics"):
+            self._planter_pics = {}
+        for i, (lab, pic) in enumerate(labs):
+            s = st[i]
+            if not s:
+                text, color, key = f"Planter {i + 1}: none placed", MUTED, None
+            else:
+                left = s.get("ready_at", 0) - now
+                when = "ready" if left <= 0 else f"{int(left // 3600)} h {int(left % 3600 // 60):02d}"
+                text = f"{P.name_of(s['planter'])} · {s['field']}\n{'Full' if s.get('full', True) else 'Timed'} · {when}"
+                color, key = (GREEN if left <= 0 else TEXT), s["planter"]
+            if lab.cget("text") != text:
+                lab.configure(text=text, text_color=color)
+            if getattr(pic, "_key", "?") != key:
+                pic._key = key
+                img = (game_icon("Unknown", 64) or badge_icon("Planters", 64)) if key is None else (
+                    game_icon(key, 64) or badge_icon(key, 64))
+                ph = self._planter_pics.setdefault(key, ctk.CTkImage(img, size=(28, 28)))
+                pic.configure(image=ph)
 
     # ---------------- page Objets ----------------
     def _page_hotbar(self, page):
@@ -3395,6 +3651,7 @@ class App:
         self._quest_tick = getattr(self, "_quest_tick", 0) + 1
         if self._quest_tick % 4 == 0:
             self._refresh_quests()
+            self._refresh_planters()
         if self._quest_tick % 8 == 0:
             self._update_honey()
         self.root.after(250, self._poll)

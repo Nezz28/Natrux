@@ -294,7 +294,7 @@ NATRO_ICONS = {
     # icônes des pages
     "page:gather": "files/ptimers/fields/sunflower", "page:collect": "statmonitor/pBMclock",
     "page:boost": "statmonitor/pBMboost", "page:quests": "statmonitor/pBMbear",
-    "page:beesmas": "statmonitor/pBMfestivemark", "Discord": "gui/discordgui", "Updates": "gui/githubgui",
+    "page:beesmas": "statmonitor/pBMfestivemark", "page:planters": "statmonitor/pBMPlanterOfPlenty", "Discord": "gui/discordgui", "Updates": "gui/githubgui",
     "Timer": "statmonitor/pBMTimer",
 }
 # Pour le reste : une pastille ronde aux couleurs du thème avec les initiales, pour qu'il y ait

@@ -486,3 +486,44 @@ def roblox_error_dialog(f):
     low = a[ry0 + bh // 2:ry1 + 1, cx0:cx1 + 1]
     white = (low >= 235).all(axis=2)
     return int(white.sum()) >= bw * bh * 0.02
+
+
+def bee_card_close(f):
+    """Fenêtre d'infos d'une abeille (ouverte quand la macro clique sur une abeille de la ruche) :
+    position de sa croix, ou None. La croix est un carré rouge (224, 62, 52) avec un X foncé, collé à
+    gauche de la barre jaune du nom de l'abeille. On cherche, ligne par ligne, un bout de rouge de
+    la taille de ce carré suivi tout de suite d'une longue bande jaune, sur au moins 12 lignes."""
+    if f is None:
+        return None
+    a = np.asarray(f)[..., :3]
+    H, W = a.shape[:2]
+    top = a[: int(H * 0.7)].astype(np.int16)
+    r, g, b = top[..., 0], top[..., 1], top[..., 2]
+    red = (np.abs(r - 224) <= 30) & (np.abs(g - 62) <= 32) & (np.abs(b - 52) <= 32)
+    yellow = (r >= 200) & (g >= 170) & (b <= 150) & (r - b >= 90)
+    hits = []
+    for y in np.nonzero(red.sum(axis=1) >= 10)[0]:
+        row = red[y].astype(np.int8)
+        d = np.diff(np.concatenate(([0], row, [0])))
+        starts, ends = np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]
+        for x0, x1 in zip(starts, ends):
+            if not 4 <= x1 - x0 <= 60:
+                continue
+            seg = yellow[y, x1 + 1:min(x1 + 1 + 80, W)]
+            if seg.size >= 40 and seg[:60].mean() >= 0.6:
+                hits.append((int(y), int(x0), int(x1)))
+    if len(hits) < 12:
+        return None
+    # la croix : le bord droit du rouge est le même sur toutes ces lignes (le début varie à cause du X)
+    from collections import Counter
+    right = Counter(h[2] // 3 for h in hits).most_common(1)[0][0]
+    rows = [h for h in hits if abs(h[2] // 3 - right) <= 1]
+    if len(rows) < 12:
+        return None
+    ys = [h[0] for h in rows]
+    x1 = int(np.median([h[2] for h in rows]))
+    side = max(ys) - min(ys) + 1
+    if not 14 <= side <= 70:
+        return None
+    return x1 - side // 2, (min(ys) + max(ys)) // 2
+

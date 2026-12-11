@@ -64,6 +64,10 @@ Coconut Crab. For new amulets you choose: **Keep old**, **Best one** (Natrux com
 
 **Boost** — field boosters, Auto Field Boost, hotbar items, Sticker Stack and Wind Shrine.
 
+**Planters** — like Natro's manual planters: three slots, each with its own list of planter + field.
+Natrux places them from your inventory, harvests them when full grown (or every X hours) and picks
+up the loot.
+
 **Quests** — Black Bear, Polar Bear, Bucko Bee and Riley Bee: reads the quest log, hands in
 finished quests, takes new ones, gathers where they need it (and comes back as soon as it's done),
 feeds bees exactly what's missing, gives up on fields that take too long (random petals…).
@@ -76,7 +80,7 @@ for the internet to come back, optional scheduled reconnect.
 **Discord** — status messages and an hourly report in the style of Natro's StatMonitor, pings
 when something needs you.
 
-Not there yet: Brown Bear and Honey Bee quests, and planters.
+Not there yet: Brown Bear and Honey Bee quests, and Natro's automatic « Planters+ » mode.
 
 ## Screenshots
 

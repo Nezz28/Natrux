@@ -90,6 +90,10 @@ def _defaults():
         "quest_giveup_min": 30,
         "mob_last": {},
         "quests_done": 0,
+        # --- planteurs (comme les « Manual Planters » de Natro) ---
+        "planters": {"mode": "Off", "harvest_every": "2 hours", "loot": True,
+                     "slots": [{"cycles": []}, {"cycles": []}, {"cycles": []}], "next": [0, 0, 0]},
+        "planters_state": [None, None, None],
         # --- mode arrière-plan (gamescope) ---
         "bg_resolution": "1280x720",
         "bg_visible": True,

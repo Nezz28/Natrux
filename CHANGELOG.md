@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Planters tab, laid out like Natro's: mode Off / Manual, a grid with one row per slot (S1–S3)
+  and one column per cycle (Cycle #1–#3, three pages for 9 cycles), each cycle with its planter,
+  field and Full / Timed; on the right the current cycle of each slot (‹ ›), « Gather planter
+  loot », « Harvest every » for Timed cycles, and what is planted now with its time left. Natrux
+  walks there with Natro's « gtp » paths, takes the planter from the inventory, places it
+  (« Yes »), handles « 3 planters already » / « already a planter here », harvests when full grown
+  (Natro's grow times; « No » and back in 20 min if the game says it isn't full) or after the
+  interval, looks around for the planter if it isn't right there, forgets a planter you took by
+  hand, and picks up the loot. The Stat Monitor shows the planters too.
+- A bee's info window opened by a stray click is closed (red X next to the bee's name), after
+  resets, at the start of gathering and every cycle.
 - Quests: gathering for a quest now moves around the field, like Natro, so Bloom petals get picked
   up. Clover, Stump and Cactus used Natro's « Stationary » default (meant for a sprinkler setup) and
   the character stood still; they now use CornerXSnake. A field you set up in Gather keeps your

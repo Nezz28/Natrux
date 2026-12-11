@@ -6,7 +6,8 @@ import threading
 import time
 
 from . import config as C
-from . import buffbar, bugrun, extras, machines, memorymatch, movespeed, natro, night, report, statmon, webhook
+from . import vision as vision_mod
+from . import buffbar, bugrun, planters, extras, machines, memorymatch, movespeed, natro, night, report, statmon, webhook
 from .inputs import BTN_LEFT, code_of
 from .bosses import BossManager
 from .quests import QuestManager
@@ -77,6 +78,7 @@ class Engine(threading.Thread):
         self.stats = report.Stats()
         self.afb = machines.FieldBoost(self)
         self.bugrun = bugrun.BugRun(self)
+        self.planters = planters.Planters(self)
         self.night = night.Night(self)
         self.quest_mobs = set()               # monstres demandés par une quête
         self.wait_for_game = wait_for_game
@@ -884,11 +886,32 @@ class Engine(threading.Thread):
         return False
 
     # =============================================================== reset
+    def close_bee_card(self):
+        """Ferme la fenêtre d'infos d'une abeille si un clic l'a ouverte (croix rouge en haut)."""
+        if not self.vision.available():
+            return False
+        for _ in range(3):
+            f = self.frame()
+            pos = vision_mod.bee_card_close(f)
+            if pos is None:
+                return False
+            self.click_at(*pos)
+            self.wait(0.3)
+            oy = self.vision.oy(f)
+            self.mouse_move(350, oy + 100)
+            self.wait(0.3)
+            if vision_mod.bee_card_close(self.frame()) is None:
+                self.log("Closed a bee's info window (opened by a click).")
+                return True
+        self.debug_shot("bee_card")
+        return False
+
     def reset_character(self, convert=True, force=False):
         """nm_Reset : Échap + R + Entrée, attente, orientation de la caméra (+ conversion).
         Comme Natro : rien à faire si on est déjà devant sa ruche (hive_confirmed)."""
         self.set_shift_lock(False)
         self.kb.release_all()
+        self.close_bee_card()
         if self.hive_confirmed and not force:
             self.dlog("Already at the hive: no reset needed.")
             if convert:
@@ -1120,6 +1143,7 @@ class Engine(threading.Thread):
         if not self.goto_field(field):
             return
         self.just_converted = False
+        self.close_bee_card()
         self.set_phase(f"Gathering: {field}")
         self.wh_status(f"Gathering: {field}\nLimit {slot.get('gather_minutes', '?')} min · {slot['pattern']} "
                        f"{slot['size']} ×{slot['width']} · Return: {slot.get('return_type', 'Walk')}",
@@ -1685,12 +1709,14 @@ class Engine(threading.Thread):
                     # fenêtre d'amulette restée ouverte (reconnexion…) : Keep Old, sauf si on
                     # l'a laissée exprès au joueur (réglage « I choose » / « Best one » pas sûr)
                     machines.amulet_prompt(self, "keep")
+                self.close_bee_card()
                 self.night.run()                    # nuit : Night Memory Match, Vicious Bee
                 if self.bosses.mondo_due():
                     self.bosses.mondo()
                 self.do_collects()
                 self.bugrun.run()                   # nm_Bugrun : monstres, puis les boss
                 self.bosses.run_due()
+                self.planters.run()                 # nm_Planter (Manual Planters de Natro)
                 self.do_boosters()
                 self.gather(self.quests.next_slot() or slot)
                 self.cycles += 1
