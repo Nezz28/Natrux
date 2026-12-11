@@ -617,7 +617,7 @@ class App:
         ("hive", "Hive", "Hive slot, movement, gear"),
         ("collect", "Collect/Kill", "Clock, dispensers, bosses and your own collectibles"),
         ("boost", "Boost", "Field boosters and hotbar items"),
-        ("planters", "Planters", "Plant and harvest your planters — like Natro's manual planters"),
+        ("planters", "Planters", "Plant and harvest your planters — like Natro (Manual and Planters+)"),
         ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
         ("beesmas", "Beesmas", "Beesmas collectibles and the Honey Wreath — like Natro"),
         ("settings", "Settings", "Keys, Discord, look, detection, background mode, paths, log and updates"),
@@ -1814,21 +1814,21 @@ class App:
     def _page_planters(self, page):
         pc = P.migrate(self.cfg.setdefault("planters", P.default_cfg()))
         self.planter_page_no = 0
-        top = Card(page, "Planters", (
-            "Like Natro's manual planters. The game lets you place 3 planters at once: one line per "
-            "planter. Natrux takes them from your inventory (no hotbar needed) and places them on the "
-            "field. Each line goes through its cycles in order: when its planter is harvested, the next "
-            "cycle's planter is placed. Only cycle #1 is needed. Full = harvested when full grown, "
-            "Timed = after « Harvest every ». Needs screen detection."))
+        top = Card(page, "Planters", "")
         top.pack(fill="x", padx=12, pady=6)
+        self.planter_help = label(top.body, "", 11, justify="left", wraplength=900)
+        self.planter_help.pack(anchor="w")
         row = ctk.CTkFrame(top.body, fg_color="transparent")
-        row.pack(fill="x", pady=(4, 0))
+        row.pack(fill="x", pady=(8, 0))
         label(row, "Mode", 12).pack(side="left", padx=(0, 10))
-        self.segmented(row, pc, "mode", ["Off", "Manual"], width=180).pack(side="left")
-        label(row, "Planters+ (automatic, by nectar): not in Natrux yet", 11).pack(side="left", padx=16)
+        self.segmented(row, pc, "mode", ["Off", "Manual", "Planters+"], width=280,
+                       command=self._planter_mode_shown).pack(side="left")
+        self.planter_state_labels = []
+        self.planter_plus_box = ctk.CTkFrame(page, fg_color="transparent")
+        self._page_planters_plus(self.planter_plus_box)
 
         body = ctk.CTkFrame(page, fg_color="transparent")
-        body.pack(fill="x", padx=6, pady=0)
+        self.planter_manual_box = body
         body.grid_columnconfigure(0, weight=13, uniform="pb")
         body.grid_columnconfigure(1, weight=5, uniform="pb")
         # --- grille des cycles
@@ -1878,7 +1878,13 @@ class App:
         inner = ctk.CTkFrame(now, fg_color="transparent")
         inner.pack(fill="x", padx=14, pady=12)
         label(inner, "Planted now", 13, TEXT, True).pack(anchor="w", pady=(0, 6))
-        self.planter_state_labels = []
+        self._planted_now(inner)
+        self._planter_build_grid()
+        self._planter_mode_shown()
+        self._refresh_planters()
+
+    def _planted_now(self, inner):
+        """Liste « Planted now » (utilisée par les deux modes)."""
         for i in range(3):
             r = ctk.CTkFrame(inner, fg_color=CARD_2, corner_radius=12)
             r.pack(fill="x", pady=3)
@@ -1893,8 +1899,208 @@ class App:
             small_button(b, "Forget", lambda n=i: self._planter_action(n, "forget"), danger=True,
                          width=64).pack(side="left", padx=6)
             self.planter_state_labels.append((lab, pic))
-        self._planter_build_grid()
-        self._refresh_planters()
+
+    _PLANTER_HELP = {
+        "Off": "Planters are off. Manual: you choose each planter and field, like Natro's manual "
+               "planters. Planters+: Natrux chooses them from your nectars, like Natro's Planters+.",
+        "Manual": "Like Natro's manual planters. The game lets you place 3 planters at once: one line "
+                  "per planter. Natrux takes them from your inventory (no hotbar needed) and places them "
+                  "on the field. Each line goes through its cycles in order: when its planter is "
+                  "harvested, the next cycle's planter is placed. Only cycle #1 is needed. Full = "
+                  "harvested when full grown, Timed = after « Harvest every ». Needs screen detection.",
+        "Planters+": "Like Natro's Planters+: Natrux reads your nectars on their buff icons and places "
+                     "planters for the ones under their minimum, in priority order; once they're all at "
+                     "their minimum, it tops up the lowest. It rotates between the allowed fields of that "
+                     "nectar and takes the best allowed planter for the field (Natro's tables). Planters "
+                     "come from your inventory. Needs screen detection.",
+    }
+
+    def _planter_mode_shown(self):
+        mode = self.cfg["planters"].get("mode", "Off")
+        self.planter_help.configure(text=self._PLANTER_HELP.get(mode, ""))
+        for box, want in ((self.planter_manual_box, mode == "Manual"), (self.planter_plus_box, mode == "Planters+")):
+            if want and not box.winfo_ismapped():
+                box.pack(fill="x", padx=6, pady=0)
+            elif not want and box.winfo_ismapped():
+                box.pack_forget()
+        if mode == "Off":                        # rien d'autre que le choix du mode
+            for box in (self.planter_manual_box, self.planter_plus_box):
+                box.pack_forget()
+
+    # --- Planters+ (même disposition que Natro : priorités, planteurs, champs, récolte)
+    def _page_planters_plus(self, box):
+        pc = self.cfg["planters"]
+        c = P.plus_cfg(pc)
+        box.grid_columnconfigure(0, weight=5, uniform="pp")
+        box.grid_columnconfigure(1, weight=4, uniform="pp")
+        box.grid_columnconfigure(2, weight=5, uniform="pp")
+
+        def tile(col, title, row=0, colspan=1):
+            t = ctk.CTkFrame(box, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER)
+            t.grid(row=row, column=col, columnspan=colspan, padx=6, pady=6, sticky="nsew")
+            inner = ctk.CTkFrame(t, fg_color="transparent")
+            inner.pack(fill="both", expand=True, padx=14, pady=12)
+            label(inner, title, 13, TEXT, True).pack(anchor="w", pady=(0, 8))
+            return inner
+
+        # nectars
+        nt = tile(0, "Nectar priority")
+        pr = ctk.CTkFrame(nt, fg_color="transparent")
+        pr.pack(fill="x", pady=(0, 6))
+        label(pr, "Preset", 12, TEXT).pack(side="left")
+        small_button(pr, "›", lambda: self._plus_preset(1), width=28).pack(side="right")
+        self.plus_preset_label = label(pr, "", 13, HONEY, True, width=70)
+        self.plus_preset_label.pack(side="right", padx=4)
+        small_button(pr, "‹", lambda: self._plus_preset(-1), width=28).pack(side="right")
+        head = ctk.CTkFrame(nt, fg_color="transparent")
+        head.pack(fill="x")
+        label(head, "Min %", 11).pack(side="right", padx=(0, 30))
+        self.plus_rows = []
+        for k in range(5):
+            r = ctk.CTkFrame(nt, fg_color=CARD_2, corner_radius=12)
+            r.pack(fill="x", pady=3)
+            label(r, f"{k + 1}", 12, MUTED, True, width=18).pack(side="left", padx=(10, 2))
+            small_button(r, "‹", lambda n=k: self._plus_priority(n, -1), width=26).pack(side="left", pady=5)
+            name = label(r, "", 12, TEXT, True, width=96)
+            name.pack(side="left", padx=2)
+            small_button(r, "›", lambda n=k: self._plus_priority(n, 1), width=26).pack(side="left")
+            holder = {"v": int(c["min"][k])}
+
+            def changed_min(n=k, h=holder):
+                P.plus_cfg(self.cfg["planters"])["min"][n] = int(h["v"])
+                self._plus_custom()
+            st = Stepper(r, holder, "v", 10, 90, 10, int, lambda f=changed_min: (f(), self.schedule_save()),
+                         40, bg=CARD)
+            st.pack(side="right", padx=6, pady=4)
+            self.plus_rows.append((name, st, holder))
+        label(nt, "Natrux places planters for nectars under their minimum first, in this order.",
+              11, justify="left", wraplength=330).pack(anchor="w", pady=(6, 0))
+
+        # planteurs
+        pt = tile(1, "Allowed planters")
+        self.plus_planter_vars = {}
+        for pid in P.PLANTER_ORDER:
+            r = ctk.CTkFrame(pt, fg_color="transparent")
+            r.pack(fill="x", pady=1)
+            img = game_icon(pid, 40)
+            if img is not None:
+                ctk.CTkLabel(r, text="", image=ctk.CTkImage(img, size=(20, 20))).pack(side="left", padx=(0, 6))
+            var = tk.BooleanVar(value=bool(c["planters"].get(pid)))
+
+            def toggled(p_=pid, v=var):
+                P.plus_cfg(self.cfg["planters"])["planters"][p_] = bool(v.get())
+                self.schedule_save()
+            self._checkbox(r, P.name_of(pid), var, toggled).pack(side="left")
+            self.plus_planter_vars[pid] = var
+        mr = ctk.CTkFrame(pt, fg_color="transparent")
+        mr.pack(fill="x", pady=(10, 0))
+        label(mr, "Max planters", 12, TEXT).pack(side="left")
+        self.stepper(mr, c, "max", 0, 3, 1, int, 34).pack(side="right")
+
+        # champs
+        ft = tile(2, "Allowed fields")
+        self.plus_field_vars = {}
+        zones = ctk.CTkFrame(ft, fg_color="transparent")
+        zones.pack(fill="x")
+        zones.grid_columnconfigure(0, weight=1, uniform="z")
+        zones.grid_columnconfigure(1, weight=1, uniform="z")
+        for zi, (zone, fields) in enumerate(P.FIELD_ZONES):
+            col = ctk.CTkFrame(zones, fg_color="transparent")
+            col.grid(row=zi % 3, column=zi // 3, sticky="nw", padx=(0, 8), pady=(0, 6))
+            label(col, zone, 10, MUTED).pack(anchor="w")
+            for f in fields:
+                var = tk.BooleanVar(value=bool(c["fields"].get(f)))
+
+                def toggled(f_=f, v=var):
+                    P.plus_cfg(self.cfg["planters"])["fields"][f_] = bool(v.get())
+                    self._plus_custom()
+                    self.schedule_save()
+                short = P.NECTAR_SHORT[P.NECTAR[f]]
+                self._checkbox(col, f"{f} ({short})", var, toggled).pack(anchor="w", pady=1)
+                self.plus_field_vars[f] = var
+
+        # récolte + ce qui est posé
+        ht = tile(0, "Harvest", row=1)
+        self.segmented(ht, c, "harvest", P.PLUS_HARVEST, command=self._plus_harvest_shown).pack(anchor="w")
+        self.plus_interval_row = ctk.CTkFrame(ht, fg_color="transparent")
+        label(self.plus_interval_row, "Every", 12, TEXT).pack(side="left")
+        self.stepper(self.plus_interval_row, c, "interval", 1, 24, 1, int, 34).pack(side="left", padx=8)
+        label(self.plus_interval_row, "hours", 12, TEXT).pack(side="left")
+        self.plus_harvest_help = label(ht, "", 11, justify="left", wraplength=330)
+        self.plus_harvest_help.pack(anchor="w", pady=(6, 0))
+        self.switch(ht, pc, "loot", "Gather planter loot").pack(anchor="w", pady=(10, 0))
+        now = tile(1, "Planted now", row=1, colspan=2)
+        self._planted_now(now)
+        self._plus_refresh_controls()
+        self._plus_harvest_shown()
+
+    def _checkbox(self, master, text, var, command):
+        return ctk.CTkCheckBox(master, text=text, variable=var, command=command, font=font(12),
+                               text_color=TEXT, fg_color=HONEY, hover_color=HONEY, border_color=BORDER_2,
+                               checkmark_color=ON_HONEY,
+                               checkbox_width=18, checkbox_height=18, corner_radius=5, border_width=2)
+
+    def _plus_harvest_shown(self):
+        c = P.plus_cfg(self.cfg["planters"])
+        mode = c.get("harvest", "Every")
+        if mode == "Every":
+            self.plus_interval_row.pack(anchor="w", pady=(8, 0), before=self.plus_harvest_help)
+        else:
+            self.plus_interval_row.pack_forget()
+        self.plus_harvest_help.configure(text={
+            "Every": "Harvested after that many hours (or when full grown, if sooner).",
+            "Auto": "Natro's automatic interval: harvests when the nectar is filled, earlier if a nectar "
+                    "is about to overflow.",
+            "Full grown": "Harvested when the planter is full grown (Natro's grow times).",
+        }.get(mode, ""))
+
+    def _plus_custom(self):
+        c = P.plus_cfg(self.cfg["planters"])
+        if c.get("preset") != "Custom":
+            c["preset"] = "Custom"
+            self.plus_preset_label.configure(text="Custom")
+        self.schedule_save()
+
+    def _plus_preset(self, d):
+        c = P.plus_cfg(self.cfg["planters"])
+        names = P.PRESET_NAMES
+        i = names.index(c.get("preset")) if c.get("preset") in names else 0
+        P.apply_preset(c, names[(i + d) % len(names)])
+        self.schedule_save()
+        self._plus_refresh_controls()
+
+    def _plus_priority(self, k, d):
+        """nm_NectarPriority : chaque ligne passe en revue les nectars pas déjà au-dessus ; « None »
+        arrête la liste."""
+        c = P.plus_cfg(self.cfg["planters"])
+        pr = c["priority"]
+        if k > 0 and pr[k - 1] == "None":
+            return
+        opts = ["None"] + [n for n in P.NECTARS if n not in pr[:k]]
+        cur = opts.index(pr[k]) if pr[k] in opts else 0
+        pr[k] = opts[(cur + d) % len(opts)]
+        for j in range(k + 1, 5):                      # lignes suivantes : sans doublon, None après None
+            if pr[j - 1] == "None":
+                pr[j] = "None"
+            elif pr[j] in pr[:j] or pr[j] == "None":
+                pr[j] = next((n for n in P.NECTARS if n not in pr[:j]), "None")
+        self._plus_custom()
+        self._plus_refresh_controls()
+
+    def _plus_refresh_controls(self):
+        c = P.plus_cfg(self.cfg["planters"])
+        self.plus_preset_label.configure(text=c.get("preset", "Custom"))
+        colors = {"Comforting": "#7E9EB3", "Motivating": "#937DB3", "Satisfying": "#C9A3B8",
+                  "Refreshing": "#78B375", "Invigorating": "#D0675D"}
+        for k, (name, st, holder) in enumerate(self.plus_rows):
+            n = c["priority"][k]
+            name.configure(text=n, text_color=colors.get(n, MUTED))
+            holder["v"] = int(c["min"][k])
+            st.var.set(str(holder["v"]))
+        for pid, v in self.plus_planter_vars.items():
+            v.set(bool(c["planters"].get(pid)))
+        for f, v in self.plus_field_vars.items():
+            v.set(bool(c["fields"].get(f)))
 
     def _planter_cycle(self, i, k):
         """Cycle n° k (0 à 8) de l'emplacement i, créé vide au besoin."""
@@ -2041,14 +2247,19 @@ class App:
         now = time.time()
         if not hasattr(self, "_planter_pics"):
             self._planter_pics = {}
-        for i, (lab, pic) in enumerate(labs):
+        for j, (lab, pic) in enumerate(labs):
+            i = j % 3
             s = st[i]
             if not s:
                 text, color, key = f"Planter {i + 1}: none placed", MUTED, None
             else:
                 left = s.get("ready_at", 0) - now
                 when = "ready" if left <= 0 else f"{int(left // 3600)} h {int(left % 3600 // 60):02d}"
-                text = f"{P.name_of(s['planter'])} · {s['field']}\n{'Full' if s.get('full', True) else 'Timed'} · {when}"
+                kind = "Full" if s.get("full", True) else ("Auto" if s.get("plus") and
+                                                          self.cfg["planters"].get("plus", {}).get("harvest") == "Auto"
+                                                          else "Timed")
+                nect = P.NECTAR_SHORT.get(s.get("nectar") or P.NECTAR.get(s["field"], ""), "")
+                text = f"{P.name_of(s['planter'])} · {s['field']} ({nect})\n{kind} · {when}"
                 color, key = (GREEN if left <= 0 else TEXT), s["planter"]
             if lab.cget("text") != text:
                 lab.configure(text=text, text_color=color)

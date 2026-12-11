@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Planters+: Natro's automatic planters, as a third mode of the Planters tab. Nectar priority with
+  a minimum % each and Natro's Blue / Red / White presets, allowed planters, allowed fields (by bee
+  zone), max planters, harvest every X hours / Auto / Full grown, Gather planter loot. Natrux reads
+  your nectars on their buff icons (Natro's colours and fill height), places planters for nectars
+  under their minimum in priority order, then tops up the lowest; it rotates between the allowed
+  fields of a nectar and takes the best allowed planter for the field (Natro's tables), tries
+  another planter or field when one is missing or taken, and in Auto harvests early when a nectar
+  is about to overflow. Harvest times use Natro's formulas.
 - Planters tab, laid out like Natro's: mode Off / Manual, a grid with one row per slot (S1–S3)
   and one column per cycle (Cycle #1–#3, three pages for 9 cycles), each cycle with its planter,
   field and Full / Timed; on the right the current cycle of each slot (‹ ›), « Gather planter

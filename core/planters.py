@@ -147,6 +147,7 @@ class Planters:
     def __init__(self, e):
         self.e = e
         self.retry = [0.0, 0.0, 0.0]
+        self.plus = PlantersPlus(self)
 
     # ------------------------------------------------------------ réglages / état
     @property
@@ -189,8 +190,11 @@ class Planters:
 
     # ------------------------------------------------------------ boucle
     def due(self):
-        if self.cfg.get("mode") != "Manual" or not self.e.vision.available():
+        mode = self.cfg.get("mode")
+        if mode not in ("Manual", "Planters+") or not self.e.vision.available():
             return False
+        if mode == "Planters+":
+            return self.plus.due()
         now = time.time()
         for i in range(3):
             st = self.state[i]
@@ -203,8 +207,11 @@ class Planters:
         return False
 
     def run(self):
-        """mp_Planter : on récolte ce qui est prêt, puis on pose dans les emplacements vides."""
+        """mp_Planter / ba_planter : on récolte ce qui est prêt, puis on pose dans les places vides."""
         if not self.due():
+            return
+        if self.cfg.get("mode") == "Planters+":
+            self.plus.run()
             return
         for i in range(3):
             st = self.state[i]
@@ -236,27 +243,26 @@ class Planters:
         if cycles:
             self.cfg["next"][i] = (n + 1) % len(cycles)
 
-    def plant(self, i):
+    def place(self, pid, field, at_field=False):
+        """ba_placePlanter / mp_PlantPlanter : va au champ (sauf at_field), prend le planteur dans
+        l'inventaire et le pose. Codes de Natro : 1 posé, 2 déjà un planteur dans ce champ,
+        3 trois planteurs déjà posés, 4 pas posable ici, 0 planteur introuvable / pas de « Yes »."""
         from . import feed, machines
         e = self.e
-        n, c = self._next_cycle(i)
-        if c is None:
-            return False
-        pid, field = pid_of(c["planter"]), c["field"]
         label = f"{name_of(pid)} planter in {field}"
-        e.set_shift_lock(False)
-        e.reset_character(convert=True)
-        e.set_phase(f"Planters: placing {label}")
-        e.log(f"Planters: placing the {label}.")
-        e.run_script("gtp", natro.path_id(field))
+        if not at_field:
+            e.set_shift_lock(False)
+            e.reset_character(convert=True)
+            e.set_phase(f"Planters: placing {label}")
+            e.log(f"Planters: placing the {label}.")
+            e.run_script("gtp", natro.path_id(field))
         feed.DISPLAY[INV_IMAGE[pid]] = INV_TITLE[pid]
         start = feed.inventory_search(e, INV_IMAGE[pid])
         if start is None:
-            e.log(f"[!] Planters: no {name_of(pid)} planter in your inventory (trying again in 30 min).")
+            e.log(f"[!] Planters: no {name_of(pid)} planter in your inventory.")
             e.debug_shot("planter_inventory")
             feed.close_menu(e, "itemmenu")
-            self.retry[i] = time.time() + RETRY_S
-            return False
+            return 0
         yes = None
         for k in range(10):
             f, W, H, oy = machines.geo(e)
@@ -282,25 +288,43 @@ class Planters:
             e.log(f"[!] Planters: the « Plant? » question didn't show up for the {label}.")
             e.debug_shot("planter_place")
             feed.close_menu(e, "itemmenu")
-            self.retry[i] = time.time() + RETRY_S
-            return False
+            return 0
         machines.click(e, yes[0], yes[1])
         f, W, H, oy = machines.geo(e)
         e.mouse_move(350, oy + 100)
         result = self._place_message()
         feed.close_menu(e, "itemmenu")
         if result == "three":
-            e.log("[!] Planters: 3 planters are already placed in the game (take them or let "
-                  "Natrux know with « Forget » in the Planters tab). Trying again in 30 min.")
-            self.retry[i] = time.time() + RETRY_S
-            return False
+            e.log("[!] Planters: 3 planters are already placed in the game (take them or use "
+                  "« Forget » in the Planters tab).")
+            return 3
         if result == "already":
-            e.log(f"[!] Planters: there's already a planter in {field}; skipping to the next one.")
+            e.log(f"[!] Planters: there's already a planter in {field}.")
+            return 2
+        if result == "standing":
+            e.log(f"[!] Planters: couldn't place the {label} here (standing on something).")
+            return 4
+        return 1
+
+    def plant(self, i):
+        """mp_PlantPlanter : pose le prochain cycle de la ligne i (mode Manual)."""
+        e = self.e
+        n, c = self._next_cycle(i)
+        if c is None:
+            return False
+        pid, field = pid_of(c["planter"]), c["field"]
+        res = self.place(pid, field)
+        if res in (0, 3):
+            self.retry[i] = time.time() + RETRY_S
+            if res == 0:
+                e.log("Planters: trying again in 30 min.")
+            return False
+        if res == 2:
+            e.log("Planters: skipping to the next cycle.")
             self._advance(i, n)
             self._save()
             return False
-        if result == "standing":
-            e.log(f"[!] Planters: couldn't place the {label} here (standing on something).")
+        if res == 4:
             self.retry[i] = time.time() + 10 * 60
             return False
         now = time.time()
@@ -310,7 +334,7 @@ class Planters:
         self._advance(i, n)
         self._save()
         left = (self.state[i]["ready_at"] - now) / 3600
-        e.log(f"Planters: {label} placed, harvest in {left:.1f} h.")
+        e.log(f"Planters: {name_of(pid)} planter in {field} placed, harvest in {left:.1f} h.")
         return True
 
     def _place_message(self):
@@ -463,3 +487,335 @@ def forget(cfg, i):
     st = (cfg.get("planters_state") or [None] * 3)
     if i < len(st):
         st[i] = None
+
+
+# ================================================================ Planters+ (automatique)
+# Port de ba_planter de Natro : 5 nectars par ordre de priorité, chacun avec un % minimum ;
+# Natrux lit tes nectars sur leurs icônes, pose d'abord pour ceux sous leur minimum (étape 1),
+# puis remplit le plus bas (étape 2). Champ : on tourne entre les champs autorisés de ce nectar ;
+# planteur : le meilleur autorisé pour ce champ (ordre des tables de Natro).
+NECTARS = ["Comforting", "Refreshing", "Satisfying", "Motivating", "Invigorating"]
+NECTAR_FIELDS = {"Comforting": ["Dandelion", "Bamboo", "Pine Tree"],
+                 "Refreshing": ["Coconut", "Strawberry", "Blue Flower"],
+                 "Satisfying": ["Pineapple", "Sunflower", "Pumpkin"],
+                 "Motivating": ["Stump", "Spider", "Mushroom", "Rose"],
+                 "Invigorating": ["Pepper", "Mountain Top", "Clover", "Cactus"]}
+NECTAR_SHORT = {"Comforting": "COM", "Refreshing": "REF", "Satisfying": "SAT", "Motivating": "MOT",
+                "Invigorating": "INV"}
+# couleur du fond des icônes de nectar (ba_GetNectarPercent de Natro)
+NECTAR_COLORS = {"Comforting": (0x7E, 0x9E, 0xB3), "Motivating": (0x93, 0x7D, 0xB3),
+                 "Satisfying": (0xB3, 0x98, 0xA7), "Refreshing": (0x78, 0xB3, 0x75),
+                 "Invigorating": (0xB3, 0x59, 0x51)}
+PLANTER_ORDER = ["PlasticPlanter", "CandyPlanter", "BlueClayPlanter", "RedClayPlanter", "TackyPlanter",
+                 "PesticidePlanter", "HeatTreatedPlanter", "HydroponicPlanter", "PetalPlanter",
+                 "PlanterOfPlenty", "PaperPlanter", "TicketPlanter"]
+# zones de bees (comme les colonnes « Allowed Fields » de Natro)
+FIELD_ZONES = [("Starting zone", ["Dandelion", "Sunflower", "Mushroom", "Blue Flower", "Clover"]),
+               ("5 bee zone", ["Spider", "Strawberry", "Bamboo"]),
+               ("10 bee zone", ["Pineapple", "Stump"]),
+               ("15 bee zone", ["Cactus", "Pumpkin", "Pine Tree", "Rose"]),
+               ("25 bee zone", ["Mountain Top"]),
+               ("35 bee zone", ["Coconut", "Pepper"])]
+_ON_PLANTERS = {"PlasticPlanter", "CandyPlanter", "BlueClayPlanter", "RedClayPlanter", "TackyPlanter",
+                "PesticidePlanter"}
+_ON_FIELDS = {"Blue Flower", "Cactus", "Clover", "Dandelion", "Pepper", "Pine Tree", "Pineapple", "Rose",
+              "Spider", "Strawberry", "Sunflower"}
+PRESETS = {
+    "Blue": (["Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating"],
+             {"Dandelion", "Pine Tree", "Spider", "Rose", "Sunflower", "Pineapple", "Blue Flower",
+              "Strawberry", "Clover", "Cactus", "Pepper"}),
+    "Red": (["Invigorating", "Refreshing", "Motivating", "Satisfying", "Comforting"],
+            {"Cactus", "Pepper", "Blue Flower", "Strawberry", "Spider", "Rose", "Sunflower", "Pineapple",
+             "Pumpkin", "Dandelion", "Bamboo", "Pine Tree"}),
+    "White": (["Satisfying", "Motivating", "Refreshing", "Comforting", "Invigorating"],
+              {"Sunflower", "Pineapple", "Spider", "Rose", "Blue Flower", "Strawberry", "Dandelion",
+               "Bamboo", "Pine Tree", "Clover", "Cactus", "Pepper"}),
+}
+PRESET_NAMES = ["Custom", "Blue", "Red", "White"]
+PLUS_HARVEST = ["Every", "Auto", "Full grown"]
+
+
+def plus_default():
+    return {"preset": "Blue", "priority": list(PRESETS["Blue"][0]), "min": [70, 80, 80, 80, 40],
+            "harvest": "Every", "interval": 2, "max": 3,
+            "planters": {p: p in _ON_PLANTERS for p in PLANTER_ORDER},
+            "fields": {f: f in _ON_FIELDS for f in FIELDS}, "last_field": {}}
+
+
+def plus_cfg(pc):
+    c = pc.setdefault("plus", plus_default())
+    d = plus_default()
+    for k, v in d.items():
+        c.setdefault(k, v)
+    for k in ("planters", "fields"):
+        for kk, vv in d[k].items():
+            c[k].setdefault(kk, vv)
+    c["priority"] = (list(c["priority"]) + ["None"] * 5)[:5]
+    c["min"] = (list(c["min"]) + [80] * 5)[:5]
+    return c
+
+
+def apply_preset(c, name):
+    """Préréglages Blue / Red / White de Natro (nm_NectarPreset)."""
+    c["preset"] = name
+    if name not in PRESETS:
+        return
+    order, fields = PRESETS[name]
+    c["priority"] = list(order)
+    c["min"] = [70, 80, 80, 80, 40]
+    for f in FIELDS:
+        c["fields"][f] = f in fields
+
+
+def nectar_percent(f, oy, nectar, tol=8):
+    """ba_GetNectarPercent : premier pixel de la couleur du nectar dans la barre des buffs, puis
+    hauteur de cette couleur en dessous (38 px = 100 %). 0 si l'icône n'est pas là."""
+    import numpy as np
+    if f is None:
+        return 0
+    a = np.asarray(f)[..., :3].astype(np.int16)
+    y0 = max(int(oy) + 30, 0)
+    area = a[y0:y0 + 120, :860]
+    col = np.array(NECTAR_COLORS[nectar], np.int16)
+    mask = (np.abs(area - col) <= tol).all(axis=2)
+    if not mask.any():
+        return 0
+    ys, xs = np.nonzero(mask)
+    k = int(np.lexsort((xs, ys))[0])                     # comme PixelSearch : ligne puis colonne
+    y, x = int(ys[k]), int(xs[k])
+    px = 1
+    for _ in range(38):
+        if y + px < mask.shape[0] and mask[y + px, x]:
+            px += 1
+        else:
+            break
+    pct = round(px / 38 * 100)
+    return 99.99 if pct >= 100 else pct
+
+
+class PlantersPlus:
+    """ba_planter de Natro, sur les mêmes emplacements et la même pose/récolte que le mode Manual."""
+
+    def __init__(self, owner):
+        self.o = owner
+        self.e = owner.e
+        self.lost = set()
+        self._pct_cache = (0.0, {})
+
+    @property
+    def c(self):
+        return plus_cfg(self.o.cfg)
+
+    # ------------------------------------------------------------ lecture des nectars
+    def percents(self, fresh=False):
+        t, cache = self._pct_cache
+        if not fresh and time.time() - t < 20:
+            return cache
+        e = self.e
+        out = {n: 0 for n in NECTARS}
+        f = e.frame()
+        if f is not None:
+            oy = e.vision.oy(f)
+            for n in NECTARS:
+                out[n] = nectar_percent(f, oy, n)
+            if not any(out.values()):
+                # repli : la lecture des icônes du Stat Monitor (core/buffbar.py)
+                try:
+                    from . import buffbar
+                    sv = buffbar.detect(f, oy)
+                    for n in NECTARS:
+                        out[n] = sv.get(n.lower(), 0) or 0
+                except Exception:  # noqa: BLE001
+                    pass
+        self._pct_cache = (time.time(), out)
+        return out
+
+    def est(self, nectar):
+        return sum(s.get("est_percent", 0) for s in self.o.state if s and s.get("nectar") == nectar)
+
+    # ------------------------------------------------------------ choix (ba_getLastField / NextPlanter)
+    def next_field(self, nectar):
+        c = self.c
+        used = {s["field"] for s in self.o.state if s}
+        avail = [f for f in NECTAR_FIELDS[nectar] if c["fields"].get(f) and f not in used]
+        if not avail:
+            return None
+        last = c["last_field"].get(nectar, "")
+        if last in avail:
+            return avail[(avail.index(last) + 1) % len(avail)]
+        return avail[1] if len(avail) > 1 else avail[0]
+
+    def next_planter(self, field):
+        c = self.c
+        placed = {s["planter"] for s in self.o.state if s}
+        for pid in grow_table().get(field, {}):                 # du meilleur au moins bon (Natro)
+            if c["planters"].get(pid) and pid not in placed and pid not in self.lost:
+                return pid
+        return None
+
+    def max_planters(self):
+        c = self.c
+        return min(int(c.get("max", 3)), sum(1 for p in PLANTER_ORDER if c["planters"].get(p)))
+
+    # ------------------------------------------------------------ temps de récolte (ba_SavePlacedPlanter)
+    def harvest_seconds(self, field, pid, nectar):
+        c = self.c
+        nb, sb, grow = grow_table().get(field, {}).get(pid, (1, 1, 1))
+        est = self.est(nectar) + self.percents().get(nectar, 0)
+        min_pct = est
+        for n, m in zip(c["priority"], c["min"]):
+            if n == nectar and min_pct <= m:
+                min_pct = m
+        time_to_cap = max(0.25, ((max(0, 100 - est) / nb) * .24) / sb)
+        if nb * sb < 1.2:
+            auto = min(time_to_cap, 0.5)
+        elif min_pct > est and est <= 90:
+            if est > 0:
+                bonus = (100 / est) * nb * sb
+                auto = (((min_pct - est + bonus) / nb) * .24) / sb
+            else:
+                auto = grow
+        else:
+            auto = time_to_cap
+        mode = c.get("harvest", "Every")
+        if mode == "Auto":
+            return int(min(grow, auto + auto / (nb * sb), time_to_cap + time_to_cap / (nb * sb)) * 3600)
+        if mode == "Full grown":
+            return int(grow * 3600)
+        return int(min(grow, float(c.get("interval", 2))) * 3600)
+
+    def save_placed(self, slot, field, pid, nectar):
+        c = self.c
+        now = time.time()
+        secs = self.harvest_seconds(field, pid, nectar)
+        nb = grow_table().get(field, {}).get(pid, (1, 1, 1))[0]
+        ready = now + secs
+        mode = c.get("harvest", "Every")
+        if mode == "Every":
+            for s in self.o.state:                          # récolter ensemble (Natro)
+                if s and now < s.get("ready_at", 0) < ready:
+                    ready = s["ready_at"]
+        self.o.state[slot] = {"planter": pid, "field": field, "nectar": nectar,
+                              "full": mode == "Full grown", "planted_at": now, "ready_at": ready,
+                              "est_percent": round(secs * nb / 864, 1), "plus": True}
+        if mode != "Full grown":
+            for s in self.o.state:
+                if s and ready < s.get("ready_at", 0) < ready + 600:
+                    s["ready_at"] = ready
+        c["last_field"][nectar] = field
+        self.o._save()
+        self.e.log(f"Planters+: {name_of(pid)} planter in {field} ({NECTAR_SHORT[nectar]}), "
+                   f"harvest in {hours_text(secs / 3600)}.")
+
+    # ------------------------------------------------------------ boucle
+    def priorities(self):
+        out = []
+        for n, m in zip(self.c["priority"], self.c["min"]):
+            if n == "None" or n not in NECTARS:
+                break
+            out.append((n, int(m)))
+        return out
+
+    def free_slots(self):
+        return [i for i in range(3) if not self.o.state[i]]
+
+    def placed(self):
+        return sum(1 for s in self.o.state if s)
+
+    def due(self):
+        now = time.time()
+        if any(s and now >= s.get("ready_at", 0) and now >= self.o.retry[i]
+               for i, s in enumerate(self.o.state)):
+            return True
+        if (self.c.get("harvest") == "Auto" and self.placed()
+                and now - getattr(self, "_auto_check", 0) >= 300):
+            return True                                     # un nectar va-t-il déborder ?
+        if not self.priorities() or self.placed() >= self.max_planters():
+            return False
+        return now >= getattr(self, "_next_try", 0) and bool(self.free_slots())
+
+    def run(self):
+        o, c = self.o, self.c
+        prios = self.priorities()
+        # récolte en avance si un nectar va déborder (« Auto », comme Natro)
+        if c.get("harvest") == "Auto" and prios:
+            self._auto_check = time.time()
+            pct = self.percents(fresh=True)
+            for n, _m in prios:
+                p, est = pct.get(n, 0), self.est(n)
+                if p > 99 or (p > 90 and p + est > 110) or p + est > 120:
+                    for s in o.state:
+                        if s and s.get("nectar") == n:
+                            s["ready_at"] = 0
+        for i in range(3):
+            s = o.state[i]
+            if s and time.time() >= s.get("ready_at", 0) and time.time() >= o.retry[i]:
+                o.harvest(i)
+        self.lost = set()
+        if not prios:
+            return
+        maxp = self.max_planters()
+        if maxp <= 0 or self.placed() >= maxp or not self.free_slots():
+            return
+        pct = self.percents(fresh=True)
+        # --- étape 1 : remonter chaque nectar à son minimum, par priorité
+        for n, mn in prios:
+            if self._fill(n, lambda n=n, mn=mn: pct.get(n, 0) + self.est(n) < mn) == "stop":
+                return
+            if self.placed() >= maxp:
+                return
+        # --- étape 2 : tous au minimum (ou le seront) : on remplit du plus bas au plus haut
+        order = sorted(prios, key=lambda nm: pct.get(nm[0], 0) + self.est(nm[0]))
+        for k, (n, _mn) in enumerate(order):
+            if k == len(order) - 1:
+                cond = lambda: True
+            else:
+                nxt = order[k + 1][0]
+                level_next = pct.get(nxt, 0) + self.est(nxt)
+                cond = lambda n=n, lv=level_next: pct.get(n, 0) + self.est(n) <= lv
+            if self._fill(n, cond) == "stop" or self.placed() >= maxp:
+                return
+        self._next_try = time.time() + 10 * 60
+
+    def _fill(self, nectar, wanted):
+        """Pose des planteurs pour `nectar` tant que `wanted()` et qu'il reste de la place.
+        Renvoie "stop" si on doit arrêter tout (3 planteurs déjà posés en jeu)."""
+        o, c = self.o, self.c
+        max_nectar = sum(1 for f in NECTAR_FIELDS[nectar] if c["fields"].get(f))
+        for slot in self.free_slots():
+            n_placed = sum(1 for s in o.state if s and s.get("nectar") == nectar)
+            if self.placed() >= self.max_planters() or n_placed >= max_nectar:
+                return None
+            field = self.next_field(nectar)
+            pid = self.next_planter(field) if field else None
+            if not field or not pid or not wanted():
+                return None
+            at_field = False
+            for attempt in range(10):
+                res = o.place(pid, field, at_field)
+                if res == 1:
+                    self.save_placed(slot, field, pid, nectar)
+                    break
+                if res == 2:                                # déjà un planteur ici : champ suivant
+                    c["last_field"][nectar] = field
+                    field = self.next_field(nectar)
+                    pid = self.next_planter(field) if field else None
+                    at_field = False
+                elif res == 3:
+                    o.retry = [time.time() + RETRY_S] * 3
+                    self._next_try = time.time() + RETRY_S
+                    return "stop"
+                elif res == 4:
+                    at_field = False
+                else:                                       # pas dans l'inventaire : un autre planteur
+                    self.lost.add(pid)
+                    pid = self.next_planter(field)
+                    at_field = True
+                if not field or not pid:
+                    break
+            else:
+                self.e.log("[!] Planters+: couldn't place a planter in 10 tries; max planters lowered by 1.")
+                c["max"] = max(0, int(c.get("max", 3)) - 1)
+                o._save()
+                return "stop"
+        return None
