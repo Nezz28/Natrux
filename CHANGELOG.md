@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Quests: gathering for a quest now moves around the field, like Natro, so Bloom petals get picked
+  up. Clover, Stump and Cactus used Natro's « Stationary » default (meant for a sprinkler setup) and
+  the character stood still; they now use CornerXSnake. A field you set up in Gather keeps your
+  own pattern.
 - Stat Monitor: new buff reader (`core/buffbar.py`). Natro's tiny pixel templates needed exact
   colours and several were missing, so Focus, Bomb Combo, Balloon Aura, Inspire, Wealth Clock,
   Bubble Bloat and the nectars always read 0 under Sober. Natrux now compares each 38 px icon of the

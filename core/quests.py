@@ -599,7 +599,7 @@ class QuestManager:
                     self.menu_open = False
         if not field:
             return None
-        slot = C.field_slot_from_defaults(field, True)
+        slot = self._quest_slot(field)
         slot["gather_minutes"] = int(self.cfg.get("quest_gather_mins", 5))
         slot["return_type"] = self.cfg.get("quest_return", "Walk")
         slot["quest"] = True
@@ -607,6 +607,22 @@ class QuestManager:
         if watch and self.cfg.get("quest_watch", True):
             slot["quest_watch"] = watch
         self.e.log(f"Quest: gathering in {field}.")
+        return slot
+
+    def _quest_slot(self, field):
+        """Réglages de récolte pour une quête dans `field`. Comme Natro : on parcourt le champ,
+        ce qui ramasse aussi les pétales des Blooms. Si le joueur a réglé ce champ dans Gather, on
+        reprend ses réglages ; le motif « Stationary » (fait pour un arroseur, valeur par défaut de
+        Natro pour Clover, Stump et Cactus) est remplacé par un motif qui bouge."""
+        mine = next((s for s in self.cfg.get("field_slots", []) if s.get("field") == field), None)
+        if mine:
+            slot = dict(mine)
+            slot["enabled"] = True
+        else:
+            slot = C.field_slot_from_defaults(field, True)
+        if slot.get("pattern") == "Stationary":
+            slot.update(pattern="CornerXSnake", size="M", width=3, sprinkler_loc="Center",
+                        sprinkler_dist=1)
         return slot
 
     # ------------------------------------------------------------ suivi pendant la récolte
