@@ -82,6 +82,26 @@ def click(e, x, y, pause=0.15):
     e.kb.click()
 
 
+def close_question(e):
+    """Question « Yes / No » oubliée au milieu de l'écran (ex. « Harvest the Planter before it's done
+    growing? ») : elle assombrit l'image et plus rien n'est reconnu. On répond « No »."""
+    if not e.vision.available():
+        return False
+    for n in range(3):
+        f, W, H, oy = geo(e)
+        if f is None or not seek(e, "general/yes", W // 2 - 250, H // 2 - 52, 500, 150, 2, f):
+            return n > 0
+        no = seek(e, "general/no", W // 2 - 250, H // 2 - 52, 500, 150, 10, f)
+        if no is None:
+            return n > 0
+        if n == 0:
+            e.log("A Yes / No question was left open: answering No.")
+        click(e, no[0], no[1])
+        e.mouse_move(350, oy + 100)
+        e.wait(0.4)
+    return True
+
+
 def yes_prompts(e, limit=16):
     """Clique « Yes » tant que la question revient ; renvoie le nombre de clics."""
     n = 0

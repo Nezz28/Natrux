@@ -15,7 +15,34 @@ with open(os.path.join(NATRO_DIR, "field_defaults.json"), encoding="utf-8") as _
     FIELD_DEFAULTS = json.load(_f)
 
 FIELDS = list(FIELD_DEFAULTS)
-PATTERNS = sorted(f[:-4] for f in os.listdir(os.path.join(NATRO_DIR, "patterns")) if f.endswith(".ahk"))
+BUILTIN_PATTERNS = sorted(f[:-4] for f in os.listdir(os.path.join(NATRO_DIR, "patterns")) if f.endswith(".ahk"))
+# patterns importés par le joueur (communauté Natro) : dossier patterns/ à côté de main.py
+CUSTOM_PATTERNS_DIR = os.path.join(os.path.dirname(NATRO_DIR), "patterns")
+PATTERNS = []
+
+
+def custom_patterns():
+    try:
+        return sorted(f[:-4] for f in os.listdir(CUSTOM_PATTERNS_DIR) if f.lower().endswith(".ahk"))
+    except OSError:
+        return []
+
+
+def refresh_patterns():
+    """Met à jour PATTERNS sur place : ceux de Natro, puis ceux du joueur."""
+    names = {p.lower() for p in BUILTIN_PATTERNS}
+    PATTERNS[:] = BUILTIN_PATTERNS + [p for p in custom_patterns() if p.lower() not in names]
+    for key in [k for k in list(_CACHE) if k[0] == "pattern"]:
+        del _CACHE[key]
+
+
+def is_custom(name):
+    return name not in BUILTIN_PATTERNS
+
+
+def pattern_path(name):
+    return os.path.join(CUSTOM_PATTERNS_DIR if is_custom(name) else os.path.join(NATRO_DIR, "patterns"),
+                        f"{name}.ahk")
 SIZES = {"XS": 0.25, "S": 0.5, "M": 1, "L": 1.5, "XL": 2}
 SPRINKLER_LOCS = ["Center", "Upper Left", "Upper", "Upper Right", "Right",
                   "Lower Right", "Lower", "Lower Left", "Left"]
@@ -78,7 +105,7 @@ def script(kind, name):
     key = (kind, name.lower())
     if key not in _CACHE:
         if kind == "pattern":
-            path = os.path.join(NATRO_DIR, "patterns", f"{name}.ahk")
+            path = pattern_path(name)
         else:
             folder = os.path.join(NATRO_DIR, "paths")
             wanted = f"{kind}-{name}.ahk".lower()
@@ -91,10 +118,13 @@ def script(kind, name):
             path = os.path.join(folder, match[0])
         if not os.path.exists(path):
             return None
-        with open(path, encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             fn, _ = ahk.compile_script(f.read(), os.path.basename(path))
         _CACHE[key] = fn
     return _CACHE[key]
+
+
+refresh_patterns()
 
 
 def has_script(kind, name):
@@ -197,9 +227,16 @@ class NatroCtx:
     def iterate(x):
         return list(x)
 
-    @staticmethod
-    def count():
-        return itertools.count(1)
+    def count(self):
+        """Boucle sans fin d'un script : F2 / F3 doivent rester possibles à chaque tour."""
+        for n in itertools.count(1):
+            self._e.check()
+            yield n
+
+    def times(self, n):
+        for i in range(1, int(n) + 1):
+            self._e.check()
+            yield i
 
     @property
     def a_keydelay(self):
@@ -218,6 +255,8 @@ class NatroCtx:
 
     def nm_walk(self, tiles, k1, k2=0):
         codes = [key_code(k1, self._v)] + ([key_code(k2, self._v)] if k2 else [])
+        if self.only_keys is not None and not set(codes) <= self.only_keys:
+            raise ahk.AhkError("key not allowed in an imported pattern")
         try:
             for c in codes:
                 self._e.kb.down(c)
@@ -231,7 +270,32 @@ class NatroCtx:
         # délai de SetKeyDelay compte donc aussi pour Send, pas seulement pour SendEvent. Sans ça,
         # les « SetKeyDelay 150+… » des trajets (ex. les 4 rotations avant le canon depuis
         # Pine Tree) partaient à 10 ms d'écart et Roblox en ratait : mauvaise direction.
+        if self.only_keys is not None:
+            self._check_keys(str(text))
         self._e.send_ahk(str(text), self._keydelay, self._v)
+
+    # Pattern importé : seulement les touches du jeu. Sans ça, un fichier piégé pourrait taper du
+    # texte ou un raccourci (chat, terminal…) quand Roblox tourne sur le bureau.
+    only_keys = None
+
+    def _check_keys(self, text):
+        for m in re.finditer(r"\{([^}]+)\}|([^{}\s])", text):
+            name = m[1].split()[0] if m[1] and m[1].split() else m[2]
+            if not name or name.lower() == "click":
+                continue
+            try:
+                code = key_code(name, self._v)
+            except KeyError:
+                raise ahk.AhkError(f"unknown key: {name}") from None
+            if code not in self.only_keys:
+                raise ahk.AhkError(f"key not allowed in an imported pattern: {name}")
+
+    def nm_camerarotation(self, direction, count=1):
+        """nm_CameraRotation(Dir, count) de Natro 1.0.0.3 : tourne la caméra."""
+        key = self._v.get("rot" + str(direction).lower())
+        if key is None:
+            raise ahk.AhkError(f"unknown camera direction: {direction}")
+        self.send(f"{{{key} {int(count)}}}")
 
     def send_event(self, text):
         self.send(text, event=True)

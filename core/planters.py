@@ -143,6 +143,23 @@ def find_yes(e, f, W, H, ocr=False):
     return None
 
 
+def find_no(e, f, W, H, yes):
+    """Bouton « No » à côté de « Yes » : image de Natro, sinon lu par tesseract, sinon en miroir (les
+    deux boutons sont de part et d'autre du milieu de l'écran)."""
+    from . import machines, report
+    pos = machines.seek(e, "general/no", W // 2 - 250, H // 2 - 52, 500, 150, 10, f)
+    if pos:
+        return pos
+    if report.ocr_available():
+        from PIL import Image
+        x0, y0 = max(W // 2 - 300, 0), max(yes[1] - 40, 0)
+        crop = e.vision.sub(f, x0, y0, 600, 80).clip(0, 255).astype("uint8")
+        for txt, wx, wy, ww, wh in report.ocr_words(Image.fromarray(crop), 11):
+            if txt.lower().strip(".!?") == "no":
+                return x0 + wx + ww // 2, y0 + wy + wh // 2
+    return W - yes[0], yes[1]
+
+
 class Planters:
     def __init__(self, e):
         self.e = e
@@ -197,25 +214,33 @@ class Planters:
             return self.plus.due()
         now = time.time()
         for i in range(3):
-            st = self.state[i]
-            if now < self.retry[i]:
-                continue
-            if st and now >= st.get("ready_at", 0):
+            if self.ready(i):
                 return True
-            if not st and self._cycles(i):
+            if not self.state[i] and now >= self.retry[i] and self._cycles(i):
                 return True
         return False
 
+    def ready(self, i):
+        """Le planteur de l'emplacement i est-il à récolter maintenant ?"""
+        st, now = self.state[i], time.time()
+        if not st or now < st.get("ready_at", 0):
+            return False
+        return now >= self.retry[i] or bool(st.get("now"))       # « Harvest now » passe avant l'attente
+
     def run(self):
         """mp_Planter / ba_planter : on récolte ce qui est prêt, puis on pose dans les places vides."""
+        left = [s for s in self.state if s and time.time() >= s.get("ready_at", 0)]
+        if left and self.cfg.get("mode") not in ("Manual", "Planters+"):
+            self.e.warn_once("planters_off", (
+                f"{len(left)} planter(s) ready ({', '.join(s['field'] for s in left)}), but Planters is "
+                "Off: nothing will be harvested. Turn on Manual or Planters+ in Boost → Planters."))
         if not self.due():
             return
         if self.cfg.get("mode") == "Planters+":
             self.plus.run()
             return
         for i in range(3):
-            st = self.state[i]
-            if st and time.time() >= st.get("ready_at", 0) and time.time() >= self.retry[i]:
+            if self.ready(i):
                 self.harvest(i)
         for i in range(3):
             if not self.state[i] and self._cycles(i) and time.time() >= self.retry[i]:
@@ -289,10 +314,20 @@ class Planters:
             e.debug_shot("planter_place")
             feed.close_menu(e, "itemmenu")
             return 0
-        machines.click(e, yes[0], yes[1])
-        f, W, H, oy = machines.geo(e)
-        e.mouse_move(350, oy + 100)
-        result = self._place_message()
+        result = None
+        for _ in range(3):                      # question encore là : le clic n'a pas compté
+            machines.click(e, yes[0], yes[1])
+            f, W, H, oy = machines.geo(e)
+            e.mouse_move(350, oy + 100)
+            result = self._place_message()
+            f, W, H, oy = machines.geo(e)
+            yes = None if result or f is None else find_yes(e, f, W, H)
+            if not yes:
+                break
+        if yes:
+            e.log(f"[!] Planters: couldn't answer « Yes » for the {label}.")
+            feed.close_menu(e, "itemmenu")
+            return 0
         feed.close_menu(e, "itemmenu")
         if result == "three":
             e.log("[!] Planters: 3 planters are already placed in the game (take them or use "
@@ -376,18 +411,42 @@ class Planters:
                 finally:
                     e.kb.up(fwd)
                 if self._e_visible():
-                    e.wait(0.5)                            # pas dépassé ?
-                    if self._e_visible():
-                        return True
-                    e.nm_walk(0.5, "back")
-                    if self._e_visible():
-                        return True
-                e.tap("rot_right")
-                e.tap("rot_right")
+                    for _back in range(9):                 # dépassé ? on recule (comme Natro)
+                        e.wait(0.5)
+                        if self._e_visible():
+                            return True
+                        e.nm_walk(1.5, "back")
+                for _turn in range(2):
+                    e.tap("rot_right")
+                    e.wait(0.15)                           # sinon Sober rate la 2e rotation
         return False
 
+    def _e_gone(self, seconds, steady=1):
+        """Le bouton E a-t-il disparu ? (`steady` images de suite, en `seconds` au plus)"""
+        n = 0
+        for _ in range(int(seconds * 10)):
+            f = self.e.frame()
+            if f is not None:
+                n = 0 if self.e.vision.e_prompt(f) else n + 1
+                if n >= steady:
+                    return True
+            self.e.wait(0.1)
+        return False
+
+    def _in_inventory(self, pid):
+        from . import feed
+        feed.DISPLAY[INV_IMAGE[pid]] = INV_TITLE[pid]
+        back = feed.inventory_search(self.e, INV_IMAGE[pid], max_scrolls=40)
+        feed.close_menu(self.e, "itemmenu")
+        return back is not None
+
+    def _later(self, i, seconds):
+        self.retry[i] = time.time() + seconds
+        if self.state[i] and self.state[i].pop("now", None):
+            self._save()
+
     def harvest(self, i):
-        from . import feed, machines
+        from . import machines
         e = self.e
         st = self.state[i]
         pid, field = st["planter"], st["field"]
@@ -408,45 +467,64 @@ class Planters:
             found = self.search_for_e()
         if not found:
             # ramassé à la main ? (« phantom planter » de Natro) : il est revenu dans l'inventaire
-            feed.DISPLAY[INV_IMAGE[pid]] = INV_TITLE[pid]
-            back = feed.inventory_search(e, INV_IMAGE[pid], max_scrolls=40)
-            feed.close_menu(e, "itemmenu")
-            if back is not None:
+            if self._in_inventory(pid):
                 e.log(f"Planters: the {label} is already back in your inventory: forgetting it.")
                 self.state[i] = None
                 self._save()
             else:
                 e.log(f"[!] Planters: couldn't find the {label}; trying again in 30 min.")
                 e.debug_shot("planter_harvest")
-                self.retry[i] = time.time() + RETRY_S
+                self._later(i, RETRY_S)
             return False
-        e.tap("interact", 0.1)
-        for _ in range(50):
-            if not self._e_visible():
+        pressed = False
+        for _ in range(3):                                  # E appuyé : le bouton doit disparaître
+            e.tap("interact", 0.1)
+            pressed = self._e_gone(5)
+            if pressed:
                 break
-            e.wait(0.1)
-        e.wait(0.05)
-        for k in range(4):                                  # « pas encore plein, récolter ? » → Yes
+        if not pressed and not self._in_inventory(pid):
+            e.log(f"[!] Planters: pressing E on the {label} did nothing; trying again in 10 min.")
+            e.debug_shot("planter_harvest")
+            self._later(i, 10 * 60)
+            return False
+        # « pas encore plein, récolter ? » : la question met un moment à s'afficher sous Sober
+        answered, yes = False, None
+        for k in range(25):
             f, W, H, oy = machines.geo(e)
             if f is None:
                 break
-            yes = find_yes(e, f, W, H, ocr=(k == 3))
-            if yes:
-                no = machines.seek(e, "general/no", W // 2 - 250, H // 2 - 52, 500, 150, 2, f)
-                if st.get("full", True) and no:
-                    # le jeu demande « récolter quand même ? » : pas encore plein → No, on revient
-                    # plus tard (Natro fait pareil en mode « Full »)
-                    machines.click(e, no[0], no[1])
-                    e.mouse_move(350, oy + 100)
-                    st["ready_at"] = time.time() + 20 * 60
-                    self._save()
-                    e.log(f"Planters: the {label} isn't full yet; back in 20 min.")
-                    return False
-                machines.click(e, yes[0], yes[1])
+            yes = find_yes(e, f, W, H, ocr=k in (8, 24))
+            if yes is None:
+                if answered:
+                    break
+                e.wait(0.1)
+                continue
+            answered = True
+            if st.get("full", True):
+                # pas encore plein → No, on revient plus tard (Natro fait pareil en mode « Full »)
+                no = find_no(e, f, W, H, yes)
+                machines.click(e, no[0], no[1])
                 e.mouse_move(350, oy + 100)
-                break
-            e.wait(0.05)
+                st["ready_at"] = time.time() + 20 * 60
+                self._save()
+                e.log(f"Planters: the {label} isn't full yet; back in 20 min.")
+                return False
+            machines.click(e, yes[0], yes[1])
+            e.mouse_move(350, oy + 100)
+            e.wait(0.4)
+        # vraiment récolté ? Le bouton E part avec le planteur. S'il est encore là, c'est
+        # l'inventaire qui tranche (un autre objet à côté peut avoir son propre E).
+        gone = self._e_gone(2, steady=3)
+        f, W, H, oy = machines.geo(e)
+        if f is not None:                                   # question arrivée très tard : elle cache le E
+            yes = find_yes(e, f, W, H)
+        if (yes or not gone) and not self._in_inventory(pid):
+            e.log(f"[!] Planters: the {label} is still there; trying again in 10 min.")
+            e.debug_shot("planter_harvest")
+            self._later(i, 10 * 60)
+            return False
         self.state[i] = None
+        self.retry[i] = 0.0                                 # la place est libre : on peut replanter
         self._save()
         e.stats.planters = getattr(e.stats, "planters", 0) + 1
         e.log(f"Planters: {label} harvested.")
@@ -480,7 +558,8 @@ class Planters:
 def harvest_now(cfg, i):
     st = (cfg.get("planters_state") or [None] * 3)
     if i < len(st) and st[i]:
-        st[i]["ready_at"] = 0
+        # demandé par le joueur : même pas encore plein, et sans attendre le prochain essai
+        st[i].update(ready_at=0, full=False, now=True)
 
 
 def forget(cfg, i):
@@ -724,8 +803,7 @@ class PlantersPlus:
 
     def due(self):
         now = time.time()
-        if any(s and now >= s.get("ready_at", 0) and now >= self.o.retry[i]
-               for i, s in enumerate(self.o.state)):
+        if any(self.o.ready(i) for i in range(3)):
             return True
         if (self.c.get("harvest") == "Auto" and self.placed()
                 and now - getattr(self, "_auto_check", 0) >= 300):
@@ -748,8 +826,7 @@ class PlantersPlus:
                         if s and s.get("nectar") == n:
                             s["ready_at"] = 0
         for i in range(3):
-            s = o.state[i]
-            if s and time.time() >= s.get("ready_at", 0) and time.time() >= o.retry[i]:
+            if o.ready(i):
                 o.harvest(i)
         self.lost = set()
         if not prios:

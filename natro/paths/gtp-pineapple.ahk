@@ -4,19 +4,15 @@
     nm_gotocannon()
     send "{e down}"
     HyperSleep(100)
-    send "{e up}"
-    HyperSleep(500)
-    send "{" RotRight " 4}{" RightKey " down}"
-    HyperSleep(1000)
-    send "{space}"
-    HyperSleep(500)
-    send "{space}"
-    HyperSleep(2900)
-    send "{" RightKey " up}{" FwdKey " down}{" LeftKey " down}"
-    HyperSleep(1600)
-    send "{space}"
-    HyperSleep(1000)
-    nm_Walk(14, FwdKey, LeftKey)
+    send "{e up}{" LeftKey " down}"
+    HyperSleep(1850)
+    send "{space 2}"
+    HyperSleep(2750)
+    send "{" LeftKey " up}{" BackKey " down}"
+    HyperSleep(1150)
+    send "{" BackKey " up}{space}{" RotRight " 4}"
+    Sleep 2000
+    nm_Walk(20, FwdKey, LeftKey)
     nm_Walk(10, FwdKey)
     nm_Walk(7, BackKey, RightKey)
 }
@@ -38,3 +34,5 @@ else {
 ;path 230212 zaappiix
 ;path 230729 noobyguy: If (HiveBees < 25) && (MoveMethod = "cannon") & walk path
 ;path ferox7274: cannon path
+;Natrux: cannon flight taken from gtf-pineapple. The old one turned the camera in mid-air, which is
+;slower under Sober: the glider opened after landing on Mountain Top, then it walked into the Sticker Printer

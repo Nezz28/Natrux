@@ -20,6 +20,9 @@ HIVE_COLORS = [0xd28f0c, 0xc08200, 0x916507, 0x845c00, 0xb97e03, 0xaa7400, 0xffb
 SPAWN_COLORS = [0x937B1F, 0x796615, 0xC1AE55, 0x957A70, 0x988a55, 0xc3bca5]
 
 
+DEFAULT_OY = 22          # offsetY mesuré sous Sober, le même en 720p et en 1080p
+
+
 def _rgb(c):
     return ((c >> 16) & 255, (c >> 8) & 255, c & 255)
 
@@ -291,7 +294,7 @@ class Vision:
         if self.offset_y is None:
             full = img.crop(tuple(reg)) if reg else img
             self.oy(np.asarray(full.convert("RGB")).astype(np.int16))
-        y = y1 + self.offset_y + top
+        y = y1 + self.oy(None) + top
         return np.asarray(img.crop((x1, y, x2, y + h)).convert("RGB")).astype(np.int16)
 
     def region(self):
@@ -312,31 +315,37 @@ class Vision:
         x, y = max(int(x), 0), max(int(y), 0)
         return f[y:min(y + int(h), H), x:min(x + int(w), W)]
 
+    def pollen_label(self, f):
+        """Hauteur du mot « Pollen » de la barre du haut, ou None. L'image de Natro colle aussi sur une
+        zone sombre unie : on veut un texte foncé sur une étiquette plus claire, à sa place. Le fond
+        de l'étiquette est à moitié transparent, sa clarté dépend donc de ce qu'il y a derrière."""
+        area = self.sub(f, f.shape[1] // 2, 0, 60, 100)
+        tpl = template("toppollen")
+        for variation in (20, 50):
+            pos = find(area, tpl, variation)
+            if pos is None or pos[1] < 14 or not 4 <= pos[0] <= 14:
+                continue
+            box = area[pos[1]:pos[1] + tpl.h, pos[0]:pos[0] + tpl.w, :3].mean(axis=2)
+            if float(np.percentile(box, 90) - np.percentile(box, 5)) >= 80:
+                return pos[1]
+        return None
+
     def oy(self, f):
-        """offsetY de Natro : position de la barre du haut (icône pollen)."""
+        """offsetY de Natro : position de la barre du haut (icône pollen). Presque toutes les lectures
+        en dépendent (sac, buffs, Haste, boutons…). On ne retient la valeur que si le mot « Pollen »
+        est vraiment là : un écran noir ou rougi (coup reçu) au premier essai donnait 0 pour toute la
+        session, donc tout était lu 22 px trop haut. En attendant : la valeur habituelle sous Sober."""
         if self.offset_y is None and f is not None:
-            W = f.shape[1]
-            area = self.sub(f, W // 2, 0, 60, 100)
-            pos = find(area, template("toppollen"), 20)
-            self.offset_y = max(pos[1] - 14, 0) if pos else 0
-        return self.offset_y or 0
+            y = self.pollen_label(f)
+            if y is not None:
+                self.offset_y = y - 14
+        return DEFAULT_OY if self.offset_y is None else self.offset_y
 
     def in_game(self, f):
-        """Bee Swarm chargé : la barre Honey / Pollen est visible en haut de l'écran. On regarde le
-        mot « Pollen » (comme Natro) et le fond clair des deux étiquettes « Honey » et « Pollen »,
-        qui ne changent pas avec le remplissage du sac (barre vide, à moitié pleine ou rouge
-        quand le sac est plein). Un écran de chargement noir n'a ni l'un ni l'autre."""
-        W = f.shape[1]
-        pos = find(self.sub(f, W // 2, 0, 60, 100), template("toppollen"), 20)
-        if pos is None:
-            return False
-        y0 = max(pos[1] - 12, 0)
-
-        def light(x, w):
-            a = self.sub(f, x, y0, w, 32)[:, :, :3]
-            return int(((a.min(axis=2) > 195) & (a.max(axis=2) > 225)).sum())
-        # mesures sur de vraies captures : ~1590 et 670 à 1500 pixels ; écran noir : 0
-        return light(W // 2 - 300, 60) > 900 and light(W // 2 + 2, 56) > 350
+        """Bee Swarm chargé : le mot « Pollen » de la barre du haut est affiché. On ne regarde plus la
+        clarté des étiquettes : devant une ruche sombre elles s'assombrissent, et la macro attendait
+        le chargement alors qu'on était déjà dans le jeu."""
+        return self.pollen_label(f) is not None
 
     # ----- détecteurs (mêmes zones et tolérances que Natro) -----
     def hive_visible(self, f):
@@ -512,7 +521,8 @@ def roblox_error_dialog(f):
         return False
     cx0, cx1 = c
     bw = cx1 - cx0 + 1
-    if bh < H * 0.15 or bw < W * 0.18:
+    # taille fixe en pixels (~400 x 385) : pas plus grande sur un grand écran
+    if bh < min(H * 0.15, 108) or bw < min(W * 0.18, 230):
         return False
     if grey[ry0:ry1 + 1, cx0:cx1 + 1].mean() < 0.5:
         return False

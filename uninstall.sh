@@ -9,6 +9,7 @@ sudo rm -f /etc/udev/rules.d/99-ruche-macro-uinput.rules /etc/modules-load.d/ruc
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 rm -f "$HOME/.local/share/applications/ruche-macro.desktop"
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/natrux.desktop"      # "Start with the computer"
 
 read -r -p "Also remove $USER from the 'input' group? (other apps may need it) [y/N] " answer
 if [ "$answer" = "y" ] || [ "$answer" = "Y" ]; then

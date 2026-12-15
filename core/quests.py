@@ -621,8 +621,10 @@ class QuestManager:
         else:
             slot = C.field_slot_from_defaults(field, True)
         if slot.get("pattern") == "Stationary":
-            slot.update(pattern="CornerXSnake", size="M", width=3, sprinkler_loc="Center",
-                        sprinkler_dist=1)
+            # surtout pas un motif de coin (CornerXSnake…) : sans mur pour l'arrêter, il décale le
+            # perso de ~9 tuiles à chaque passage. CenterSweep revient pile à son point de départ.
+            slot.update(pattern="CenterSweep", size="M", width=1, sprinkler_loc="Center",
+                        sprinkler_dist=1, rotate_dir="None", shiftlock=False, drift_comp=True)
         return slot
 
     # ------------------------------------------------------------ suivi pendant la récolte

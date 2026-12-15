@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- Planters: a harvest only counts once the planter is really gone. Before, if E or « Yes » didn't
+  register, Natrux forgot the planter and left it in the field. It now waits longer for the question
+  (slower under Sober), clicks again if needed, checks the E button then your inventory, and comes
+  back in 10 min if the planter is still there. « Full » planters are no longer harvested early when
+  the « No » button isn't recognised. If the character walks past the planter it steps back, and the
+  search turns properly. « Harvest now » works on planters that aren't full and doesn't wait for the
+  next try. Natrux says so when planters are ready but Planters is Off.
+  A Yes / No question left open (it darkens the screen, so the hive and the cannon weren't seen any
+  more) is now closed before each reset.
+- Discord: no more duplicate reports. Two open Natrux windows each sent their own: only one can be
+  open now (it offers to close the other, even one left without a window). At most one hourly report
+  per hour, and « Send a report now » ignores repeated clicks for 20 s.
+- 1920x1080 detection: one failed first look at the top bar (dark or red-tinted screen) made Natrux
+  read everything 22 px too high for the whole session, so buffs, Haste, Make Honey and the hive
+  were missed. It now keeps looking until the Pollen label is really found, and uses the usual
+  position meanwhile. The Roblox "Disconnected" window is also recognised on bigger screens (2560x1440).
+- Quests in Clover, Stump and Cactus: no more drifting away. They used a corner pattern that moved
+  the character about 9 tiles further at each pass; the new CenterSweep pattern ends where it
+  started, and Drift compensation is on there.
+- Starting the macro with Roblox closed: Natrux no longer stays on « Waiting for Roblox to load Bee
+  Swarm » when the game is loaded but the top bar is in front of something dark (a black hive…).
+- Honey / hour tile: a real curve of the honey made this session and the session's total, instead of
+  bars that were only decoration while the macro was stopped.
+- Open and save windows are your desktop's own (KDE, GNOME…) instead of the old grey one, and start in
+  Downloads or the last folder you used.
+- Community patterns: import Natro `.ahk` patterns from Gather or Settings → Paths. Each file is
+  checked and tried without touching the game first, can only press game keys, and is kept in
+  `patterns/` (not touched by updates). If the author's `default.json` is next to it, Natrux offers
+  those field settings. If an imported pattern fails in the field, the macro goes on with Snake.
+- Gather presets for Blue, Red and White hives: fills your fields for your number of bees.
+- Start with the computer: Settings → General opens Natrux when you log in and, if you want, opens
+  the game and starts the macro.
+- Planters in Pineapple (cannon): the character no longer lands on Mountain Top and walks into the
+  Sticker Printer. Natro's path turned the camera in mid-air, which takes longer under Sober, so the
+  glider opened too late; it now flies like the gathering path and turns once landed.
 - Drift compensation no longer follows another player's Supreme Saturator out of the field. Right
   after placing yours, Natrux notes where the others are; it then keeps the same sprinkler from one
   image to the next, ignores cyan things too big to be one (bubbles, balloons, hives) and anything

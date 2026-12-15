@@ -43,9 +43,9 @@ cd Natrux
 git pull
 ```
 
-Your settings (`settings/`) and recorded paths (`paths/`) are kept. You can also save your setup
+Your settings (`settings/`), recorded paths (`paths/`) and imported patterns (`patterns/`) are kept. You can also save your setup
 first: Settings → General → **Export settings…** With a ZIP: download the new release and copy
-your old `settings/` and `paths/` folders into it.
+your old `settings/`, `paths/` and `patterns/` folders into it.
 
 ## Features
 
@@ -53,6 +53,8 @@ your old `settings/` and `paths/` folders into it.
 - all 17 fields, going there (`gtf`) and walking back (`wf`), with the Cannon or Walk method;
 - the 12 patterns (CornerXSnake, e_lol, Snake, XSnake, Squares, Diamonds, Lines, Fork, Auryn,
   SuperCat, Slimline, Stationary) and Natro's defaults for each field;
+- community patterns: import Natro `.ahk` patterns (Gather, or Settings → Paths);
+- presets for Blue, Red and White hives;
 - sprinklers (Basic to Supreme), drift compensation, hive balloon, the collecting tool
   (Click / Hold), bag reading from its bar, speed buffs (haste, bear morph, coconut haste).
 
@@ -193,6 +195,7 @@ slower (about 1 s per picture).
   programs you trust while this is set up. To undo it, run `bash uninstall.sh`.
 - **Natro scripts:** `.ahk` files are translated to Python and run in a restricted mode: they can
   only use the macro's own actions (walk, keys, waits), not files, the network or other programs.
+  Imported patterns are tried without the game first and can only press game keys.
   Still, only use path/pattern files from sources you trust.
 - **Your settings** (`settings/`: webhook URL, screen-sharing permission, logs) and your recorded
   paths (`paths/`) are excluded from git.

@@ -332,6 +332,8 @@ class Engine(threading.Thread):
                 image = None
         webhook.status(url, text, color, image)
 
+    last_hourly = None
+
     def send_hourly_report(self, manual=False):
         url = self.cfg.get("webhook_url")
         if not url:
@@ -633,6 +635,9 @@ class Engine(threading.Thread):
             self.log(f"Natro script not found: {kind}-{name}")
             return False
         ctx = natro.NatroCtx(self, self.natro_vars(extra))
+        if kind == "pattern" and natro.is_custom(name):
+            from . import patterns
+            ctx.only_keys = patterns.game_keys(self.cfg)
         t0 = self.clock
         if kind != "pattern":
             self.hive_confirmed = False
@@ -913,6 +918,7 @@ class Engine(threading.Thread):
         self.set_shift_lock(False)
         self.kb.release_all()
         self.close_bee_card()
+        machines.close_question(self)
         if self.hive_confirmed and not force:
             self.dlog("Already at the hive: no reset needed.")
             if convert:
@@ -1105,7 +1111,10 @@ class Engine(threading.Thread):
                 self._report_hour = hour
             elif hour != self._report_hour:
                 self._report_hour = hour
-                if self.cfg.get("webhook_hourly", True) and time.time() - self.stats.start > 600:
+                key = time.strftime("%Y-%m-%d %H")
+                if (self.cfg.get("webhook_hourly", True) and time.time() - self.stats.start > 600
+                        and Engine.last_hourly != key):
+                    Engine.last_hourly = key             # un seul par heure, même après une reconnexion
                     threading.Thread(target=self.send_hourly_report, daemon=True).start()
             self._stop_ev.wait(interval)
 
@@ -1135,6 +1144,9 @@ class Engine(threading.Thread):
     def gather(self, slot):
         """nm_GoGather (sans planteurs ni chasse aux boosts ; le champ peut venir d'une quête)."""
         field = slot["field"]
+        if not natro.has_script("pattern", slot["pattern"]):     # pattern importé supprimé ou abîmé
+            self.log(f"[!] Pattern “{slot['pattern']}” is missing or unreadable: using Snake instead.")
+            slot = {**slot, "pattern": "Snake"}
         self.afb.plan(field)                        # Auto Field Boost (comme Natro)
         if self.afb.use_booster:
             self.afb.booster(field)
@@ -1203,8 +1215,8 @@ class Engine(threading.Thread):
         reason = "Time's up"
         no_interrupt = False
         try:
-            fn_src = open(natro.os.path.join(natro.NATRO_DIR, "patterns", slot["pattern"] + ".ahk"),
-                          encoding="utf-8-sig").read()
+            with open(natro.pattern_path(slot["pattern"]), encoding="utf-8-sig", errors="replace") as fh:
+                fn_src = fh.read()
             no_interrupt = ";@NoInterrupt" in fn_src
         except OSError:
             pass
@@ -1269,6 +1281,17 @@ class Engine(threading.Thread):
                         break
             except GatherInterrupt as gi:
                 reason = str(gi)
+            except (StopMacro, CannonFailed):
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if not natro.is_custom(slot["pattern"]):
+                    raise
+                # un pattern importé qui plante ne doit pas arrêter la macro
+                self.log(f"[!] Pattern “{slot['pattern']}” failed ({exc}): using Snake instead.")
+                slot = {**slot, "pattern": "Snake"}
+                extra["FieldPattern"], no_interrupt = "Snake", False
+                self.kb.release_all()
+                continue
             finally:
                 self.stop_autoclick()
                 self.kb.up(BTN_LEFT)

@@ -161,6 +161,9 @@ class Translator:
         return FUNCS.get(low, "_c." + low)
 
     def expr(self, toks):
+        tern = self._ternary(toks)
+        if tern is not None:
+            return tern
         sig, ws = [], False
         for kind, val in toks:
             if kind == "ws":
@@ -177,6 +180,24 @@ class Translator:
                     and not (kind == "id" and val.lower() in KEYWORDS)):
                 out.append(" + ")      # concaténation implicite AHK
                 concat = True
+            if kind in ("(", "["):
+                # l'intérieur est traduit à part : « f(a ? b : c) », « (a, b) » (suite d'expressions)
+                depth, j = 1, i + 1
+                while j < n and depth:
+                    depth += (sig[j][0] in ("(", "[")) - (sig[j][0] in (")", "]"))
+                    j += 1
+                if depth:
+                    raise AhkError(f"missing {')' if kind == '(' else ']'}")
+                inner = []
+                for k2, v2, w2 in sig[i + 1:j - 1]:
+                    inner += ([("ws", " ")] if w2 else []) + [(k2, v2)]
+                args = [self.expr(_strip_ws(a)) for a in split_top(inner) if _strip_ws(a)]
+                call = kind == "(" and prev is not None and prev[0] == "id" and not ws_before
+                out.append(val + ", ".join(args) + sig[j - 1][1])
+                if kind == "(" and len(args) > 1 and not call:
+                    out.append("[-1]")         # AHK garde la valeur de la dernière
+                i = j
+                continue
             if kind == "str":
                 body = val[1:-1].replace("`n", "\n").replace("`t", "\t").replace('`"', '"').replace("``", "`")
                 out.append(repr(body))
@@ -188,7 +209,7 @@ class Translator:
                 nxt2 = sig[i + 2] if i + 2 < n else None
                 if nxt and nxt[0] == "(" and not nxt[2] and low not in KEYWORDS:
                     out.append(self.func(val))
-                elif nxt and nxt[1] == "*" and nxt2 and nxt2[0] in (")", ","):
+                elif nxt and nxt[1] == "*" and (nxt2 is None or nxt2[0] in (")", ",")):
                     out.append("*" + self.name(val))
                     i += 1
                 else:
@@ -197,6 +218,9 @@ class Translator:
                 mapping = {"&&": " and ", "||": " or ", "!": " not ", "=": " == ", "<>": " != "}
                 if val in mapping:
                     out.append(mapping[val])
+                elif val == "." and ws_before and i + 1 < n and sig[i + 1][2]:
+                    out.append(" + ")          # « a . b » : concaténation explicite
+                    concat = True
                 elif val in ("?", ":", ":=", ".", "&", ".="):
                     raise AhkError(f"unsupported operator: {val}")
                 else:
@@ -209,6 +233,27 @@ class Translator:
             parts = self._split_plus_top(code)
             code = " + ".join(f"_c.s({p.strip()})" for p in parts)
         return code
+
+    def _ternary(self, toks):
+        """« cond ? a : b » (hors parenthèses), ou None."""
+        depth, q, nested = 0, None, 0
+        for i, (kind, val) in enumerate(toks):
+            if kind in "([":
+                depth += 1
+            elif kind in ")]":
+                depth -= 1
+            elif kind == "op" and depth == 0 and val == "?":
+                if q is None:
+                    q = i
+                else:
+                    nested += 1
+            elif kind == "op" and depth == 0 and val == ":" and q is not None:
+                if nested:
+                    nested -= 1
+                    continue
+                return (f"(({self.expr(_strip_ws(toks[q + 1:i]))}) if ({self.expr(_strip_ws(toks[:q]))}) "
+                        f"else ({self.expr(_strip_ws(toks[i + 1:]))}))")
+        return None
 
     @staticmethod
     def _split_plus_top(code):
@@ -289,17 +334,21 @@ class Translator:
 HEAD_IF = re.compile(r"^(else\s+)?if\b\s*(.*)$", re.I)
 HEAD_ELSE = re.compile(r"^else$", re.I)
 HEAD_LOOP = re.compile(r"^loop\b\s*(.*)$", re.I)
+HEAD_WHILE = re.compile(r"^while\b\s*(.*)$", re.I)
 HEAD_FOR = re.compile(r"^for\s+(\w+)(?:\s*,\s*(\w+))?\s+in\s+(.+)$", re.I)
 HEAD_SWITCH = re.compile(r"^switch\b\s*(.*)$", re.I)
 HEAD_CASE = re.compile(r"^case\s+(.+?):\s*(.*)$", re.I)
 HEAD_DEFAULT = re.compile(r"^default\s*:\s*(.*)$", re.I)
+HEAD_ARROW = re.compile(r"^([A-Za-z_]\w*)\(([^()]*)\)\s*=>\s*(.+)$")
+BLOCK_COMMENT = re.compile(r"^[ \t]*/\*.*?(?:\*/|\Z)", re.S | re.M)
 HEAD_DEF = re.compile(r"^(?!(?:if|while|for|switch|loop|return|else|until)\b)([A-Za-z_]\w*)\(([^()]*)\)$", re.I)
 
 
 def segments(source):
     segs = []
-    for raw in source.splitlines():
+    for raw in BLOCK_COMMENT.sub("", source.replace("﻿", "")).splitlines():
         line = strip_comment(raw.replace("﻿", "")).strip()
+        line = re.sub(r"^(?:local|global)\s+(?=\w+\s*:=)", "", line, flags=re.I)
         if line:
             segs += split_braces(line)
     return segs
@@ -308,11 +357,15 @@ def segments(source):
 def _collect_names(segs):
     locals_, funcs = set(), set()
     for i, s in enumerate(segs):
-        m = HEAD_DEF.match(s)
-        if m and i + 1 < len(segs) and segs[i + 1] == "{" and m.group(1).lower() not in FUNCS:
+        m = HEAD_ARROW.match(s)
+        if m is None:
+            m = HEAD_DEF.match(s)
+            if m and not (i + 1 < len(segs) and segs[i + 1] == "{"):
+                m = None
+        if m and m.group(1).lower() not in FUNCS:
             funcs.add(m.group(1).lower())
             for p in m.group(2).split(","):
-                p = p.strip().rstrip("*").strip()
+                p = p.split(":=")[0].strip().rstrip("*").strip()
                 if p:
                     locals_.add(p.lower())
         for m2 in re.finditer(r"([A-Za-z_]\w*)\s*(?::=|\+=|-=|\*=|/=)", s):
@@ -356,6 +409,26 @@ class Builder:
             lines, i = self.statement(i, ind)
         return (lines or ["    " * ind + "pass"]), i
 
+    def params(self, text):
+        out = []
+        for part in split_top(tokenize(text)):
+            part = _strip_ws(part)
+            if not part:
+                continue
+            if part[0][0] != "id":
+                raise AhkError(f"unsupported function parameter: {part[0][1]}")
+            _check_ident(part[0][1])
+            name, rest = "l_" + part[0][1].lower(), _strip_ws(part[1:])
+            if not rest:
+                out.append(name)
+            elif rest == [("op", "*")]:
+                out.append("*" + name)
+            elif rest[0] == ("op", ":="):
+                out.append(f"{name}={self.tr.expr(_strip_ws(rest[1:]))}")
+            else:
+                raise AhkError("unsupported function parameter")
+        return ", ".join(out)
+
     @staticmethod
     def _cond(text):
         return text.strip()
@@ -365,18 +438,18 @@ class Builder:
         pad = "    " * ind
         if s == "{":
             return self.block(i + 1, ind, True)
+        m = HEAD_ARROW.match(s)
+        if m and m.group(1).lower() not in FUNCS:      # f(x) => expression
+            self.defs.append([f"def l_{m.group(1).lower()}({self.params(m.group(2))}):",
+                              "    return " + self.tr.expr(tokenize(m.group(3)))])
+            return [], i + 1
         m = HEAD_DEF.match(s)
         if m and i + 1 < len(self.segs) and self.segs[i + 1] == "{" and m.group(1).lower() not in FUNCS:
-            params = []
-            for p in m.group(2).split(","):
-                p = p.strip()
-                if p:
-                    params.append(("*" if p.endswith("*") else "") + "l_" + p.rstrip("*").strip().lower())
             saved = self.tr.loop_vars
             self.tr.loop_vars = []
             body, j = self.block(i + 2, 1, True)
             self.tr.loop_vars = saved
-            self.defs.append([f"def l_{m.group(1).lower()}({', '.join(params)}):"] + (body or ["    pass"]))
+            self.defs.append([f"def l_{m.group(1).lower()}({self.params(m.group(2))}):"] + (body or ["    pass"]))
             return [], j
         m = HEAD_IF.match(s)
         if m and not re.match(r"^if\w", s, re.I):
@@ -396,10 +469,19 @@ class Builder:
             body, j = self.body(i + 1, ind + 1)
             self.tr.loop_vars.pop()
             if count:
-                head = f"{pad}for {var} in range(1, int({self.tr.expr(tokenize(count))}) + 1):"
+                head = f"{pad}for {var} in _c.times({self.tr.expr(tokenize(count))}):"
             else:
                 head = f"{pad}for {var} in _c.count():"
             return [head] + body, j
+        m = HEAD_WHILE.match(s)
+        if m:
+            self.loops += 1
+            var = f"a_index_{self.loops}"
+            self.tr.loop_vars.append(var)
+            cond = self.tr.expr(tokenize(m.group(1)))
+            body, j = self.body(i + 1, ind + 1)
+            self.tr.loop_vars.pop()
+            return [f"{pad}for {var} in _c.count():", f"{pad}    if not ({cond}):", f"{pad}        break"] + body, j
         m = HEAD_FOR.match(s)
         if m:
             target = self.tr.name(m.group(1))

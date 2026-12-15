@@ -11,9 +11,11 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox
+import webbrowser
+from tkinter import messagebox
 import json
 import shutil
+import signal
 from tkinter import font as tkfont
 
 try:
@@ -25,7 +27,7 @@ except ImportError:
                          "Run install.sh again, or type:\npython3 -m pip install --user customtkinter")
     sys.exit(1)
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageTk
 
 # Fluidité : à chaque redessin, la barre de défilement de CustomTkinter force Tk à traiter
 # TOUT ce qui attend (mise en page et dessin de toute la fenêtre), en plein milieu du reste.
@@ -60,8 +62,8 @@ def set_if_changed(widget, **kw):
 
 from core import config as C
 from core import natro
-from core import background, pwcapture
-from core import bosses, bugrun, extras, machines, memorymatch, night, webhook
+from core import autostart, background, filedialog, patterns, presets, pwcapture
+from core import bosses, bugrun, extras, machines, memorymatch, night, single, webhook
 from core import quests as Q
 from core import planters as P
 from core.icons import GAME_DIR, badge_icon, field_icon, game_icon, has_game_pictures
@@ -261,7 +263,7 @@ def round_image(img, size, radius=None):
 
 
 BAG_RING = 72          # taille de l'anneau du sac (page Gather)
-HONEY_BARS_H = 34      # hauteur des barres du miel par heure
+HONEY_CURVE_H = 46     # hauteur minimum de la courbe du miel
 
 
 # résolutions du mode arrière-plan
@@ -327,7 +329,7 @@ CARD_PICS = {
     "Planters": "PlanterOfPlenty",
     "Hotbar": "Hotbar", "Built-in Natro paths": "NatroLogo", "Test detection": "Focus",
     "Game area": "Screen", "Bag reading": "bag", "Without detection (blind mode)": "Paths",
-    "Automation": "General", "Timing": "Timer", "Backup": "Log", "Theme": "Appearance",
+    "Automation": "General", "Community patterns": "Paths", "Start with the computer": "Timer", "Timing": "Timer", "Backup": "Log", "Theme": "Appearance",
     "Game images (optional)": "Screen", "Discord": "Discord", "Messages": "Discord",
     "Game keys": "Keys", "Screen capture": "Screen", "Background mode (gamescope)": "Background",
     "Updates": "Updates", "Credits": "NatroLogo", "License": "Log",
@@ -1116,30 +1118,33 @@ class App:
         honey = tile(1, 1, 3, master=side)
         honey.pack(fill="both", expand=True)
         self._tile_head(honey, "Honey / hour", "honey")
-        self.stat_honey = label(honey, "—", 26, TEXT, True)
-        self.stat_honey.configure(font=font(24, mono=True))
-        self.stat_honey.pack(anchor="w", padx=20)
-        self.honey_bars = tk.Canvas(honey, width=10, height=HONEY_BARS_H, bg=CARD, highlightthickness=0, bd=0)
-        self.honey_bars.pack(fill="x", padx=20, pady=(2, 4))
-        self.honey_bars.bind("<Configure>", lambda e: self._draw_honey_bars(getattr(self, "_bars", None)))
-        self.honey_note = label(honey, "", 11, wraplength=220, justify="left")
-        self.honey_note.pack(anchor="w", padx=20)
+        # en bas : temps, cycles et miel de la session, sur trois colonnes
         mini = ctk.CTkFrame(honey, fg_color="transparent")
-        mini.pack(fill="x", padx=16, pady=(4, 10), side="bottom")
-        mini.grid_columnconfigure((0, 1), weight=1, uniform="m")
-        for col, (name, attr) in enumerate([("Time", "stat_time"), ("Cycles", "stat_cycles")]):
-            box = ctk.CTkFrame(mini, fg_color=CARD_2, corner_radius=12)
-            box.grid(row=0, column=col, sticky="nsew", padx=4)
-            label(box, name, 11).pack(side="left", padx=(10, 6), pady=6)
-            w = label(box, "0:00:00" if attr == "stat_time" else "0", 13, TEXT)
-            w.configure(font=font(13, mono=True))
-            w.pack(side="left", pady=6)
+        mini.pack(fill="x", padx=20, pady=(6, 12), side="bottom")
+        for col, (name, attr, start) in enumerate([("Time", "stat_time", "0:00:00"), ("Cycles", "stat_cycles", "0"),
+                                                   ("Session", "stat_session", "—")]):
+            mini.grid_columnconfigure(col, weight=1)
+            box = ctk.CTkFrame(mini, fg_color="transparent")
+            box.grid(row=0, column=col, sticky=("w", "", "e")[col])
+            label(box, name, 11).pack(anchor="w")
+            w = label(box, start, 13, TEXT)
+            w.configure(font=font(13, mono=True), height=18)
+            w.pack(anchor="w")
             setattr(self, attr, w)
+        top = ctk.CTkFrame(honey, fg_color="transparent")
+        top.pack(fill="x", padx=20, pady=(4, 0))
+        self.stat_honey = label(top, "", 26, TEXT, True)
+        self.honey_unit = label(top, "", 13, MUTED)
+        self.stat_honey.pack(side="left")
+        self.honey_unit.pack(side="left", padx=(6, 0), pady=(8, 0))
+        self.honey_curve = tk.Canvas(honey, width=10, height=HONEY_CURVE_H, bg=CARD, highlightthickness=0, bd=0)
+        self.honey_curve.pack(fill="both", expand=True, padx=20, pady=(4, 0))
+        self.honey_curve.bind("<Configure>", lambda e: self._draw_honey_curve())
 
         # -- réglages du champ choisi
         self.slot_tile = tile(1, 1, 9)
         self._render_gather()
-        self.root.after(300, self._draw_honey_bars)
+        self._update_honey()
 
     def _tile_head(self, tile, text, pic):
         head = ctk.CTkFrame(tile, fg_color="transparent")
@@ -1163,7 +1168,10 @@ class App:
         top = ctk.CTkFrame(t, fg_color="transparent")
         top.pack(fill="x", padx=22, pady=(10, 4))
         label(top, "Gather", 28, TEXT, True).pack(side="left")
-        label(top, "Fields run in order, then loop.", 12).pack(side="left", padx=(12, 0), pady=(10, 0))
+        preset = {"v": "Presets"}
+        self.option(top, preset, "v", ["Blue hive", "Red hive", "White hive"], 112,
+                    command=lambda: self.gather_preset(preset["v"].split()[0])).pack(side="right")
+        label(top, "In order, then loop.", 12).pack(side="left", padx=(12, 0), pady=(10, 0))
         for i, slot in enumerate(self.cfg["field_slots"]):
             sel = i == self.sel_slot
             row = ctk.CTkFrame(t, fg_color=CARD_2 if sel else CARD, corner_radius=16)
@@ -1204,6 +1212,8 @@ class App:
         self.add_badge(head, ("slot", i)).pack(side="left", padx=8)
         small_button(head, "Natro defaults", lambda i=i: self._field_changed(i), width=110,
                      bg=CARD).pack(side="right")
+        small_button(head, "Import pattern…", lambda: self.import_patterns(self.sel_slot), width=124,
+                     bg=CARD).pack(side="right", padx=(0, 8))
 
         body = ctk.CTkFrame(t, fg_color="transparent")
         body.pack(fill="x", padx=20, pady=(4, 8))
@@ -1242,39 +1252,63 @@ class App:
             pct = self.cfg["field_slots"][self.sel_slot]["bag_percent"]
             self.bag_note.configure(text=f"Goes back to convert at {pct} %")
 
-    def _draw_honey_bars(self, values=None):
-        c = self.honey_bars
+    def _draw_honey_curve(self):
+        """Miel gagné depuis le début de la session : courbe lisse et dégradé en dessous."""
+        c = self.honey_curve
+        w, h = c.winfo_width(), c.winfo_height()
+        pts = getattr(self, "_honey_pts", [])
+        key = (w, h, len(pts), pts[-1] if pts else None)
+        if w < 40 or h < 20 or key == getattr(self, "_honey_key", None):
+            return
+        self._honey_key = key
         c.delete("all")
-        w, h = max(c.winfo_width(), 100), HONEY_BARS_H
-        values = values or [0.3, 0.45, 0.38, 0.6, 0.52, 0.7, 0.64, 0.8, 0.72, 0.9]
-        self._bars = values
-        empty = not getattr(self, "_honey_real", False)
-        n, gap = len(values), 5
-        bw = (w - gap * (n - 1)) / n
-        for k, v in enumerate(values):
-            x0 = k * (bw + gap)
-            top = h - max(4, v * h)
-            last = k == n - 1 and not empty
-            c.create_rectangle(x0, top, x0 + bw, h, fill=HONEY if last else BAR, width=0)
+        if len(pts) < 2:                         # rien à montrer : juste la ligne de départ
+            c.create_line(0, h - 2, w, h - 2, fill=BORDER_2, width=2, dash=(3, 5))
+            return
+        k = 3                                    # dessiné 3x plus grand puis réduit : bords lisses
+        W, H = w * k, h * k
+        t0, t1 = pts[0][0], pts[-1][0]
+        lo, hi = pts[0][1], max(v for _t, v in pts)
+        pad = 5 * k
+        xy = [((t - t0) / max(t1 - t0, 1) * (W - 2 * pad) + pad,
+               H - pad - max(v - lo, 0) / max(hi - lo, 1) * (H - 2 * pad)) for t, v in pts]
+        mask = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(mask).polygon([(xy[0][0], H)] + xy + [(xy[-1][0], H)], fill=255)
+        fade = Image.linear_gradient("L").resize((W, H)).point(lambda v: int((255 - v) * 0.45))
+        img = Image.new("RGB", (W, H), CARD)
+        img.paste(Image.new("RGB", (W, H), HONEY), (0, 0), ImageChops.multiply(mask, fade))
+        d = ImageDraw.Draw(img)
+        d.line(xy, fill=HONEY, width=2 * k, joint="curve")
+        x, y, r = *xy[-1], 4 * k
+        d.ellipse((x - r, y - r, x + r, y + r), fill=HONEY)
+        self._honey_photo = ImageTk.PhotoImage(img.resize((w, h), Image.LANCZOS))
+        c.create_image(0, 0, image=self._honey_photo, anchor="nw")
 
     def _update_honey(self):
         e = self.engine
         st = getattr(e, "stats", None) if e else None
-        pts = st.honey if st else []
+        pts = list(st.honey) if st else []
         if len(pts) >= 2 and pts[-1][0] - pts[0][0] > 60:
-            rate = (pts[-1][1] - pts[0][1]) / ((pts[-1][0] - pts[0][0]) / 3600)
             from core import report
-            set_if_changed(self.stat_honey, text=report.fmt(max(rate, 0)))
-            deltas = [max(b[1] - a[1], 0) for a, b in zip(pts[-11:], pts[-10:])]
-            top = max(deltas) or 1
-            self._honey_real = True
-            self._draw_honey_bars([d / top for d in deltas])
-            set_if_changed(self.honey_note, text="")
-        elif e is None or not e.is_alive():
-            set_if_changed(self.honey_note, text="Read from the game's honey counter while the macro runs.")
+            rate = (pts[-1][1] - pts[0][1]) / ((pts[-1][0] - pts[0][0]) / 3600)
+            big, unit, gain = report.fmt(max(rate, 0)), "per hour", "+" + report.fmt(max(pts[-1][1] - pts[0][1], 0))
         else:
-            set_if_changed(self.honey_note, text="Reading the game's honey counter… the first figure shows "
-                                                 "after about 2 minutes.")
+            pts = []
+            running = e is not None and e.is_alive()
+            big, unit, gain = "", ("First figure in about 2 min…" if running else "Press Start to measure it"), "—"
+        # sans chiffre, la phrase prend sa place à gauche
+        if bool(big) != bool(self.stat_honey.winfo_manager()):
+            if big:
+                self.stat_honey.pack(side="left", before=self.honey_unit)
+                self.honey_unit.pack_configure(padx=(6, 0), pady=(8, 0))
+            else:
+                self.stat_honey.pack_forget()
+                self.honey_unit.pack_configure(padx=0, pady=(2, 0))
+        set_if_changed(self.stat_honey, text=big)
+        set_if_changed(self.honey_unit, text=unit)
+        set_if_changed(self.stat_session, text=gain)
+        self._honey_pts = pts
+        self._draw_honey_curve()
 
     def _field_menu_icons(self, menu):
         """Icône de chaque champ dans la liste déroulante."""
@@ -1293,6 +1327,91 @@ class App:
         self.sel_slot = i
         self.schedule_save()
         self.root.after(10, self._render_gather)
+
+    def gather_preset(self, color):
+        """Presets Blue / Red / White : remplit les trois champs (voir core/presets.py)."""
+        bees = int(self.cfg.get("hive_bees", 50))
+        new = presets.slots(color, bees, self.cfg.get("sprinkler_type", ""))
+        names = [s["field"] for s in new]
+        others = f"{' and '.join(names[1:])} {'are' if len(names) > 2 else 'is'} ready but off." if names[1:] else ""
+        if messagebox.askyesno(APP_TITLE, (
+                f"Use the {color.lower()} hive preset ({bees} bees)?\n\n"
+                f"Field 1: {names[0]}, {new[0]['pattern']}, {new[0]['gather_minutes']} min. {others}\n\n"
+                "This replaces the settings of your fields.")):
+            old = self.cfg["field_slots"]
+            for k in range(len(new), len(old)):          # pas assez d'abeilles pour 3 champs
+                new.append({**old[k], "enabled": False})
+            self.cfg["field_slots"] = new
+            self.sel_slot = 0
+            self.schedule_save()
+            self.log(f"{color} hive preset: {', '.join(names)}.")
+        self.root.after(10, self._render_gather)
+
+    def import_patterns(self, slot_index=None):
+        """Importe des patterns .ahk (communauté Natro). Depuis Gather, le champ choisi l'utilise."""
+        files = filedialog.askopenfilenames(parent=self.root, title="Import Natro patterns",
+                                            filetypes=[("Natro patterns", "*.ahk"), ("All files", "*")])
+        ok, bad, last, rec = [], [], None, None
+        for path in files or ():
+            try:
+                last, info = patterns.import_file(path)
+                rec = patterns.recommended(path)
+                ok.append(f"✔ {last}: {patterns.describe(info)}.")
+            except (patterns.PatternError, OSError) as exc:
+                bad.append(f"✘ {os.path.basename(path)}: {exc}.")
+        if not ok and not bad:
+            return
+        for line in ok + bad:
+            self.log("Pattern import: " + line)
+        text = "\n\n".join(ok + bad)
+        if slot_index is not None and len(ok) == 1:
+            slots = self.cfg["field_slots"]
+            if rec and messagebox.askyesno(APP_TITLE, (
+                    f"{text}\n\nIts author made it for {rec['field']}. Use the author's settings in "
+                    f"Field {slot_index + 1}? (No: only the pattern changes)")):
+                slots[slot_index] = {**rec, "enabled": slots[slot_index]["enabled"]}
+            elif not rec:
+                messagebox.showinfo(APP_TITLE, f"{text}\n\nField {slot_index + 1} now uses it.")
+            slots[slot_index]["pattern"] = last
+            self.schedule_save()
+        else:
+            (messagebox.showinfo if ok else messagebox.showerror)(APP_TITLE, text)
+        self._patterns_changed()
+
+    def delete_pattern(self, name):
+        users = [s for s in self.cfg["field_slots"] if s.get("pattern") == name]
+        if not messagebox.askyesno(APP_TITLE, f"Delete the pattern “{name}”?" + (
+                "\n\nThe fields that use it go back to Natro's pattern." if users else "")):
+            return
+        for s in users:
+            s["pattern"] = C.field_slot_from_defaults(s["field"], True)["pattern"]
+        self.schedule_save()
+        try:
+            patterns.delete(name)
+        except OSError as exc:
+            messagebox.showerror(APP_TITLE, f"Couldn't delete it: {exc}")
+        self._patterns_changed()
+
+    def _patterns_changed(self):
+        natro.refresh_patterns()
+        self._render_pattern_list()
+        self.root.after(10, self._render_gather)
+
+    def _render_pattern_list(self):
+        box = getattr(self, "pattern_list", None)
+        if box is None:
+            return
+        for w in box.winfo_children():
+            w.destroy()
+        mine = [p for p in natro.PATTERNS if natro.is_custom(p)]
+        if not mine:
+            label(box, "None yet.", 12).pack(anchor="w")
+        for name in mine:
+            row = ctk.CTkFrame(box, fg_color=CARD_2, corner_radius=R_CTRL)
+            row.pack(fill="x", pady=3)
+            label(row, name, 13, TEXT, True).pack(side="left", padx=14, pady=8)
+            small_button(row, "Delete", lambda n=name: self.delete_pattern(n), danger=True,
+                         width=72).pack(side="right", padx=8)
 
     # ---------------- page Ruche ----------------
     def _page_hive(self, page):
@@ -2322,6 +2441,20 @@ class App:
 
     # ---------------- page Trajets ----------------
     def _page_paths(self, page):
+        com = Card(page, "Community patterns", (
+            "Use gather patterns made by the Natro Macro community (.ahk files). Each file is checked and "
+            "tried without touching the game first, and can only press game keys. They then show in the "
+            "Pattern list of Gather."))
+        com.pack(fill="x", padx=12, pady=6)
+        self.pattern_list = ctk.CTkFrame(com.body, fg_color="transparent")
+        self.pattern_list.pack(fill="x", pady=(0, 10))
+        self._render_pattern_list()
+        row = ctk.CTkFrame(com.body, fg_color="transparent")
+        row.pack(fill="x")
+        small_button(row, "Import patterns…", self.import_patterns, primary=True, width=150).pack(side="left")
+        small_button(row, "Find patterns", lambda: webbrowser.open(
+            "https://github.com/NatroTeam/Paths-Patterns/tree/main/patterns/custom"), width=120
+        ).pack(side="left", padx=8)
         info = Card(page, "Built-in Natro paths", (
             "Every field already has its Natro paths (there and back): nothing to record. "
             "“Test” resets, goes to the field, then comes back to the hive (F8 in Roblox). "
@@ -2551,6 +2684,18 @@ class App:
 
     # ---------------- page Réglages ----------------
     def _settings_general(self, page):
+        boot = Card(page, "Start with the computer", "Opens Natrux when you log in to your computer.")
+        boot.pack(fill="x", padx=12, pady=6)
+        on, macro = autostart.state()
+        self._boot = {"on": on, "macro": macro}
+        self.switch(boot.body, self._boot, "on", "Open Natrux at startup", command=self._boot_changed
+                    ).pack(anchor="w", pady=4)
+        self.switch(boot.body, self._boot, "macro", "Also open the game and start the macro",
+                    command=self._boot_changed).pack(anchor="w", pady=4)
+        self.boot_info = label(boot.body, "", 11, justify="left")
+        self.boot_info.pack(anchor="w")
+        self._boot_text()
+
         auto = Card(page, "Automation", "What Natrux does on its own.")
         auto.pack(fill="x", padx=12, pady=6)
         for key, text in [
@@ -2592,6 +2737,38 @@ class App:
         row.pack(fill="x")
         small_button(row, "Export settings…", self.export_settings, primary=True, width=150).pack(side="left")
         small_button(row, "Import settings…", self.import_settings, width=150).pack(side="left", padx=8)
+
+    def _boot_changed(self):
+        try:
+            autostart.apply(self._boot["on"], self._boot["macro"])
+        except OSError as exc:
+            messagebox.showerror(APP_TITLE, f"Couldn't change the startup setting: {exc}")
+        self._boot_text()
+
+    def _boot_text(self):
+        on, macro = self._boot["on"], self._boot["macro"]
+        self.boot_info.configure(text=(
+            "Turn on the first option too." if macro and not on else
+            "Natrux waits for the internet, opens the game, then starts. Stop cancels." if on and macro else
+            "Natrux only opens: you start the macro yourself." if on else "Off."))
+
+    def _boot_start(self):
+        """Ouvert avec l'ordinateur + « start the macro » : on attend internet, puis on démarre."""
+        self._boot_wait = True
+        self.log("Opened with the computer: the macro starts in a few seconds (Stop to cancel).")
+
+        def go():
+            if self._boot_wait:                  # sinon : annulé avec Stop
+                self._boot_wait = False
+                self.start(wait_for_game=self.cfg.get("autolaunch", "Background") == "Off")
+
+        def worker():
+            time.sleep(10)
+            t0 = time.time()
+            while self._boot_wait and not internet_ok() and time.time() - t0 < 15 * 60:
+                time.sleep(5)
+            self.q.put(("call", go))
+        threading.Thread(target=worker, daemon=True).start()
 
     def _settings_look(self, page):
         look = Card(page, "Theme", "How Natrux looks. Natrux restarts to apply it.")
@@ -2689,8 +2866,12 @@ class App:
             messagebox.showinfo(APP_TITLE, "Start the macro first: the report shows what happened "
                                 "during this session.")
             return
-        e.send_hourly_report(manual=True)
-        self.log("Report sent to Discord.")
+        if time.time() - getattr(self, "_last_report", 0) < 20:
+            self.log("A report was just sent: wait a few seconds before sending another one.")
+            return
+        self._last_report = time.time()
+        self.log("Sending a report to Discord.")
+        threading.Thread(target=e.send_hourly_report, kwargs={"manual": True}, daemon=True).start()
 
 
     def _settings_keys(self, page):
@@ -2880,13 +3061,13 @@ class App:
 
 
     SETTINGS_SECTIONS = [
-        ("General", "Timing, automation, backup"),
+        ("General", "Startup, automation, timing"),
         ("Keys", "Game keys and test"),
         ("Discord", "Webhook and pings"),
         ("Appearance", "Theme and pictures"),
         ("Detection", "Screen capture"),
         ("Background", "Game screen, auto-start"),
-        ("Paths", "Natro paths and your own"),
+        ("Paths", "Community patterns, field paths"),
         ("Log", "What the macro did"),
         ("About", "Updates, credits"),
     ]
@@ -3782,6 +3963,9 @@ class App:
             self.recording_name = None
             self.log("Recording cancelled.")
         self.pending = None
+        if getattr(self, "_boot_wait", False):
+            self._boot_wait = False              # démarrage avec l'ordinateur : annulé
+            self.log("Automatic start cancelled.")
         if self.engine and self.engine.is_alive():
             self._user_stopped = True            # arrêt voulu : pas de reconnexion automatique
             self.engine.stop()
@@ -3943,6 +4127,13 @@ class App:
         self.log("Welcome! Paths, patterns and settings come from Natro Macro (NatroTeam, GPL v3).")
         self.log("Start with the Hive page (hive slot, speed), then Settings → Detection → Test.")
         self.log(f"Screenshot tool detected: {Screen(self.cfg['capture_backend']).backend}")
+        try:
+            autostart.refresh()
+        except OSError:
+            pass
+        if autostart.START_ARG in sys.argv:
+            sys.argv.remove(autostart.START_ARG)     # pas au prochain redémarrage (thème, mise à jour)
+            self._boot_start()
 
     def on_close(self, destroy=True):
         self._close_viewer()
@@ -3966,9 +4157,32 @@ def main():
         apply_theme(C.load().get("theme", "Ultra modern"))
     except Exception:  # noqa: BLE001
         pass
+    if not single.acquire() and not take_over():
+        return
     root = ctk.CTk(className="Natrux")
-    App(root)
+    app = App(root)
+    # fermeture demandée par un autre Natrux (take_over) : on arrête tout proprement
+    signal.signal(signal.SIGTERM, lambda *_: root.after(0, app.on_close))
     root.mainloop()
+
+
+def take_over():
+    """Natrux est déjà ouvert : on propose de fermer l'autre (il peut aussi être resté sans fenêtre)."""
+    if autostart.START_ARG in sys.argv:
+        return False
+    from tkinter import messagebox as mb
+    root = tk.Tk(className="Natrux")
+    root.withdraw()
+    try:
+        if not mb.askyesno(APP_TITLE, "Natrux is already open.\n\nClose the other one (its macro and its "
+                           "background game stop) and open a new one?", parent=root):
+            return False
+        if single.close_other():
+            return True
+        mb.showerror(APP_TITLE, "The other Natrux couldn't be closed.", parent=root)
+        return False
+    finally:
+        root.destroy()
 
 
 if __name__ == "__main__":
