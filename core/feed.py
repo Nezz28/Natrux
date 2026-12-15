@@ -15,6 +15,26 @@ FEED_AMOUNT = 100      # Natro donne 100 ; Natrux donne ce qu'il manque à la qu
 DISPLAY = {"SunflowerSeed": "Sunflower Seed"}
 
 
+_titles_last = (None, 0, [])
+
+
+def _titles(e, f, top):
+    """Gros mots de la liste (titres des objets) lus par tesseract. On s'arrête avant la barre de
+    défilement (x = 306) : lue comme un « | » collé au titre, elle faisait rater des objets."""
+    global _titles_last
+    if _titles_last[0] is f and _titles_last[1] == top:
+        return _titles_last[2]
+    from . import report
+    if not report.ocr_available():
+        return []
+    from PIL import Image
+    area = e.vision.sub(f, 90, top, 215, f.shape[0] - top).clip(0, 255).astype("uint8")
+    out = [w for w in report.ocr_words(Image.fromarray(area), 11)
+           if w[4] >= 15 and any(ch.isalnum() for ch in w[0])]
+    _titles_last = (f, top, out)
+    return out
+
+
 def locate_item(e, f, item, top):
     """Ordonnée (y) de l'objet dans la colonne de l'inventaire (sous `top`), ou None.
     D'abord l'image de Natro ; sinon le titre de l'objet lu par tesseract (sous Sober les
@@ -27,15 +47,8 @@ def locate_item(e, f, item, top):
         pos = None
     if pos is not None:
         return top + pos[1] + 40
-    from . import report
-    if not report.ocr_available():
-        return None
-    from PIL import Image
+    titles = _titles(e, f, top)
     want = DISPLAY.get(item, item).lower()
-    x0 = 90
-    words = report.ocr_words(Image.fromarray(e.vision.sub(f, x0, top, 230, H - top).clip(0, 255)
-                                             .astype("uint8")), 11)
-    titles = [w for w in words if w[4] >= 15]           # titres : gros texte (pas la description)
     parts = want.split()
 
     def same(a, b):
@@ -97,30 +110,133 @@ def close_menu(e, tab):
         e.wait(0.5)
 
 
-def inventory_search(e, item, max_scrolls=70):
-    """nm_InventorySearch : ouvre l'inventaire, remonte tout en haut puis descend un cran à la fois
-    jusqu'à voir l'objet. Renvoie (x, y) où attraper l'objet, ou None."""
+class _Inventory:
+    """Défilement de l'inventaire ouvert, en comptant les crans depuis le haut."""
+
+    def __init__(self, e, item, word=""):
+        self.e, self.item = e, item
+        self.word = word.lower()              # mot commun aux objets rangés avec lui (« planter »)
+        self.pos = None                       # crans depuis le haut (None : on ne sait pas encore)
+        self.absent = False                   # tout le groupe a été vu, l'objet n'y est pas
+
+    def view(self):
+        """(image, haut de la liste), une fois l'inventaire bien affiché, ou (None, 0)."""
+        for _ in range(40):
+            f, W, H, oy = _geo(self.e)
+            if f is None:
+                break
+            top = oy + 150
+            if find(self.e.vision.sub(f, 0, top, 306, H - top), _t("inventory/item"), 6) is not None:
+                return f, top
+            self.e.wait(0.1)
+        return None, 0
+
+    def look(self):
+        """Hauteur de l'objet s'il est affiché. Coupé tout en bas, on descend encore un peu : on le
+        prenait hors de la liste, et rien n'était posé."""
+        y = None
+        for k in range(6):
+            f, top = self.view()
+            y = None if f is None else locate_item(self.e, f, self.item, top)
+            if y is None or y <= f.shape[0] * 0.86 or k == 5:
+                break
+            self.move(-1)
+        return y
+
+    def move(self, notches, wait=0.5):
+        """Défile ; True si la liste a bougé (faux tout en haut et tout en bas)."""
+        before, top = self.view()
+        self.e.scroll_at(30, top + 50, notches)
+        self.e.wait(wait)
+        after, top2 = self.view()
+        if self.pos is not None:
+            self.pos = max(self.pos - notches, 0)
+        if before is None or after is None:
+            return False
+        a, b = (x[top:, 90:290, :3].astype("int16") for x in (before, after))
+        return float(abs(a - b).mean()) > 2
+
+    def to_top(self):
+        still = 0
+        for _ in range(12):                   # par paquets, jusqu'à ce que plus rien ne bouge
+            still = 0 if self.move(10, 0.2) else still + 1
+            if still >= 2:
+                break
+        self.pos = 0
+
+    def go(self, notches):
+        self.to_top()
+        if notches:
+            self.move(-notches)
+
+    def _group(self):
+        """(le groupe est à l'écran, la liste affichée commence avant lui), ou None si illisible."""
+        f, top = self.view()
+        words = [] if f is None else sorted(_titles(self.e, f, top), key=lambda w: w[2])
+        if not words:
+            return None
+        rows = [w[2] for w in words if w[0].lower().strip(" .,:") == self.word]
+        return bool(rows), not rows or words[0][2] < rows[0] - 45
+
+    def search_down(self, until):
+        """Descend cran par cran jusqu'à voir l'objet, au plus au cran `until`, en bas de la liste, ou
+        une fois passé tout son groupe."""
+        still = passed = 0
+        seen = whole = False
+        while True:
+            y = self.look()
+            if y is not None:
+                return y
+            g = self._group() if self.word else None
+            if g is not None:
+                if g[0] and not seen:
+                    seen, whole = True, g[1] or self.pos == 0
+                passed = passed + 1 if seen and not g[0] else 0
+            if self.pos >= until or still >= 3 or passed >= 3:
+                self.absent = whole and (passed >= 3 or still >= 3)
+                return None
+            still = 0 if self.move(-1) else still + 1
+
+
+def inventory_search(e, item, max_scrolls=70, group=(), word=""):
+    """nm_InventorySearch : ouvre l'inventaire et cherche l'objet. Natrux retient où il l'a trouvé (en
+    crans depuis le haut) et y retourne d'un coup la fois suivante ; s'il n'y est plus, il cherche
+    autour, puis depuis le haut. `group` et `word` : objets rangés à côté et mot commun de leurs noms
+    (les planteurs) ; on commence près d'eux, et on s'arrête dès qu'ils ont tous été vus.
+    Renvoie (x, y) où attraper l'objet, ou None."""
     if not open_menu(e, "itemmenu"):
         e.log("[!] Couldn't open the inventory.")
         return None
-    for i in range(max_scrolls):
-        f, W, H, oy = _geo(e)
-        if f is None:
-            return None
-        top = oy + 150
-        area = e.vision.sub(f, 0, top, 306, H - top)
-        if find(area, _t("inventory/item"), 6) is None:      # inventaire pas (encore) affiché
-            e.wait(0.1)
-            continue
-        y = locate_item(e, f, item, top)
+    inv = _Inventory(e, item, word)
+    f, _top = inv.view()
+    if f is None:
+        return None
+    y = inv.look()                                           # déjà sous les yeux ?
+    if y is not None:
+        return 30, y
+    # le nombre de lignes visibles dépend de la hauteur de l'écran : une mémoire par taille
+    known = e.cfg.setdefault("inventory_pos", {}).setdefault(str(f.shape[0]), {})
+    if item in known:
+        inv.go(int(known[item]) + 2)                         # un peu plus bas : objet bien visible
+        y = inv.look()
         if y is not None:
-            return 30, y
-        if i == 0:
-            e.scroll_at(30, oy + 200, 100)                   # tout en haut
-        else:
-            e.scroll_at(30, oy + 200, -1)                    # un cran vers le bas
-        e.wait(0.5)
-    return None
+            return 30, y                                     # il n'a pas bougé
+    near = [int(known[g]) for g in (*group, item) if g in known]
+    starts = [max(min(near) - 8, 0)] if near else []
+    for start in starts + ([0] if 0 not in starts else []):
+        inv.go(start)
+        y = inv.search_down(max(max_scrolls, start + 15))
+        if y is not None or inv.absent:
+            break
+    if y is None:
+        return None                                          # on garde la mémoire : il peut être posé
+    if known.get(item) != inv.pos:
+        known[item] = inv.pos
+        try:
+            e.save_cfg()
+        except Exception:  # noqa: BLE001
+            pass
+    return 30, y
 
 
 def drag(e, x0, y0, x1, y1, steps=12):

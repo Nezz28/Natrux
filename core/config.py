@@ -197,7 +197,8 @@ def load():
 
 # ---- import / export ----
 PERSONAL_KEYS = ("webhook_url", "private_server")       # jamais exportés sans le demander
-RUNTIME_KEYS = ("collect_last", "mob_last", "quests_done", "version", "mondo_last", "boss_kills")
+RUNTIME_KEYS = ("collect_last", "mob_last", "quests_done", "version", "mondo_last", "boss_kills",
+                "inventory_pos")
 
 
 def export_data(cfg, include_personal=False):

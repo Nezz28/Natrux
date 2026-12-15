@@ -62,7 +62,7 @@ def set_if_changed(widget, **kw):
 
 from core import config as C
 from core import natro
-from core import autostart, background, filedialog, patterns, presets, pwcapture
+from core import autostart, background, cursor, filedialog, patterns, presets, pwcapture
 from core import bosses, bugrun, extras, machines, memorymatch, night, single, webhook
 from core import quests as Q
 from core import planters as P
@@ -4159,7 +4159,7 @@ def main():
         pass
     if not single.acquire() and not take_over():
         return
-    root = ctk.CTk(className="Natrux")
+    root = cursor.window(lambda: ctk.CTk(className="Natrux"))
     app = App(root)
     # fermeture demandée par un autre Natrux (take_over) : on arrête tout proprement
     signal.signal(signal.SIGTERM, lambda *_: root.after(0, app.on_close))
@@ -4171,7 +4171,7 @@ def take_over():
     if autostart.START_ARG in sys.argv:
         return False
     from tkinter import messagebox as mb
-    root = tk.Tk(className="Natrux")
+    root = cursor.window(lambda: tk.Tk(className="Natrux"))
     root.withdraw()
     try:
         if not mb.askyesno(APP_TITLE, "Natrux is already open.\n\nClose the other one (its macro and its "

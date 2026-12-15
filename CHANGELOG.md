@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Natrux uses your desktop's mouse cursor theme, even when KDE or GNOME announces an old one to X11 apps.
+- Inventory: Natrux remembers where it found each item (planters, treats…) and scrolls straight there
+  the next time, instead of going down one notch at a time from the top. If the item moved, it looks
+  below then above and remembers the new place. It also stops at the end of the list.
+- Inventory: items cut off at the bottom of the list are scrolled into view before being dragged (the
+  planter wasn't placed), and the scrollbar is no longer read as part of the name, which made Natrux
+  miss items that were on screen (Red Clay Planter…).
+- Planters: Natrux checks your inventory before walking to the field. A missing planter is skipped for
+  30 min and the next one is used; when there is none left to place, it goes straight to gathering.
 - Planters: a harvest only counts once the planter is really gone. Before, if E or « Yes » didn't
   register, Natrux forgot the planter and left it in the field. It now waits longer for the question
   (slower under Sober), clicks again if needed, checks the E button then your inventory, and comes

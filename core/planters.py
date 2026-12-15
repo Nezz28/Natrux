@@ -164,6 +164,7 @@ class Planters:
     def __init__(self, e):
         self.e = e
         self.retry = [0.0, 0.0, 0.0]
+        self.missing = {}                     # planteur introuvable → heure du prochain essai
         self.plus = PlantersPlus(self)
 
     # ------------------------------------------------------------ réglages / état
@@ -216,7 +217,7 @@ class Planters:
         for i in range(3):
             if self.ready(i):
                 return True
-            if not self.state[i] and now >= self.retry[i] and self._cycles(i):
+            if not self.state[i] and now >= self.retry[i] and self._next_cycle(i)[1] is not None:
                 return True
         return False
 
@@ -259,7 +260,8 @@ class Planters:
         for k in range(len(cycles)):
             n = (start + k) % len(cycles)
             c = cycles[n]
-            if c["field"] not in used_fields and pid_of(c["planter"]) not in used:
+            pid = pid_of(c["planter"])
+            if c["field"] not in used_fields and pid not in used and not self.is_missing(pid):
                 return n, c
         return None, None
 
@@ -275,19 +277,22 @@ class Planters:
         from . import feed, machines
         e = self.e
         label = f"{name_of(pid)} planter in {field}"
+        self.arrived = at_field
         if not at_field:
+            # dans le sac ? On regarde avant d'y aller, pour ne pas traverser la carte pour rien
+            e.set_phase(f"Planters: looking for the {name_of(pid)} planter")
+            if not self._in_inventory(pid):
+                return self._not_found(pid)
             e.set_shift_lock(False)
             e.reset_character(convert=True)
             e.set_phase(f"Planters: placing {label}")
             e.log(f"Planters: placing the {label}.")
             e.run_script("gtp", natro.path_id(field))
-        feed.DISPLAY[INV_IMAGE[pid]] = INV_TITLE[pid]
-        start = feed.inventory_search(e, INV_IMAGE[pid])
+            self.arrived = True
+        start = self._search(pid)
         if start is None:
-            e.log(f"[!] Planters: no {name_of(pid)} planter in your inventory.")
-            e.debug_shot("planter_inventory")
             feed.close_menu(e, "itemmenu")
-            return 0
+            return self._not_found(pid)
         yes = None
         for k in range(10):
             f, W, H, oy = machines.geo(e)
@@ -341,6 +346,12 @@ class Planters:
             return 4
         return 1
 
+    def _not_found(self, pid):
+        self.missing[pid] = time.time() + RETRY_S
+        self.e.log(f"[!] Planters: no {name_of(pid)} planter in your inventory: skipping it for 30 min.")
+        self.e.debug_shot("planter_inventory")
+        return 0
+
     def plant(self, i):
         """mp_PlantPlanter : pose le prochain cycle de la ligne i (mode Manual)."""
         e = self.e
@@ -349,10 +360,14 @@ class Planters:
             return False
         pid, field = pid_of(c["planter"]), c["field"]
         res = self.place(pid, field)
-        if res in (0, 3):
+        if res == 0:                                        # introuvable ou pas posé : au suivant
+            if not self.is_missing(pid):
+                self.missing[pid] = time.time() + 10 * 60
+            if self._next_cycle(i)[1] is not None:
+                return self.plant(i)
+            return False
+        if res == 3:
             self.retry[i] = time.time() + RETRY_S
-            if res == 0:
-                e.log("Planters: trying again in 30 min.")
             return False
         if res == 2:
             e.log("Planters: skipping to the next cycle.")
@@ -433,10 +448,17 @@ class Planters:
             self.e.wait(0.1)
         return False
 
-    def _in_inventory(self, pid):
+    def _search(self, pid):
         from . import feed
         feed.DISPLAY[INV_IMAGE[pid]] = INV_TITLE[pid]
-        back = feed.inventory_search(self.e, INV_IMAGE[pid], max_scrolls=40)
+        return feed.inventory_search(self.e, INV_IMAGE[pid], group=INV_IMAGE.values(), word="planter")
+
+    def is_missing(self, pid):
+        return time.time() < self.missing.get(pid, 0)
+
+    def _in_inventory(self, pid):
+        from . import feed
+        back = self._search(pid)
         feed.close_menu(self.e, "itemmenu")
         return back is not None
 
@@ -524,6 +546,7 @@ class Planters:
             self._later(i, 10 * 60)
             return False
         self.state[i] = None
+        self.missing.pop(pid, None)                         # il est revenu dans le sac
         self.retry[i] = 0.0                                 # la place est libre : on peut replanter
         self._save()
         e.stats.planters = getattr(e.stats, "planters", 0) + 1
@@ -678,7 +701,6 @@ class PlantersPlus:
     def __init__(self, owner):
         self.o = owner
         self.e = owner.e
-        self.lost = set()
         self._pct_cache = (0.0, {})
 
     @property
@@ -728,7 +750,7 @@ class PlantersPlus:
         c = self.c
         placed = {s["planter"] for s in self.o.state if s}
         for pid in grow_table().get(field, {}):                 # du meilleur au moins bon (Natro)
-            if c["planters"].get(pid) and pid not in placed and pid not in self.lost:
+            if c["planters"].get(pid) and pid not in placed and not self.o.is_missing(pid):
                 return pid
         return None
 
@@ -810,6 +832,10 @@ class PlantersPlus:
             return True                                     # un nectar va-t-il déborder ?
         if not self.priorities() or self.placed() >= self.max_planters():
             return False
+        placed = {s["planter"] for s in self.o.state if s}
+        if not any(self.c["planters"].get(p) and p not in placed and not self.o.is_missing(p)
+                   for p in PLANTER_ORDER):
+            return False                                    # plus aucun planteur à poser : on farme
         return now >= getattr(self, "_next_try", 0) and bool(self.free_slots())
 
     def run(self):
@@ -828,7 +854,6 @@ class PlantersPlus:
         for i in range(3):
             if o.ready(i):
                 o.harvest(i)
-        self.lost = set()
         if not prios:
             return
         maxp = self.max_planters()
@@ -885,9 +910,10 @@ class PlantersPlus:
                 elif res == 4:
                     at_field = False
                 else:                                       # pas dans l'inventaire : un autre planteur
-                    self.lost.add(pid)
+                    if not o.is_missing(pid):               # dans le sac mais pas posé
+                        o.missing[pid] = time.time() + 10 * 60
                     pid = self.next_planter(field)
-                    at_field = True
+                    at_field = o.arrived                    # pas encore parti : il faudra y aller
                 if not field or not pid:
                     break
             else:
