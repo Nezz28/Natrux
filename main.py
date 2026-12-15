@@ -623,6 +623,11 @@ class App:
         ("settings", "Settings", "Keys, Discord, look, detection, background mode, paths, log and updates"),
     ]
 
+    # Barre du haut : un onglet peut regrouper plusieurs pages, choisies par des sous-onglets
+    # à droite du titre (la barre débordait avec une page = un onglet).
+    NAV = [("Gather", ["gather"]), ("Hive", ["hive"]), ("Collect", ["collect", "beesmas"]),
+           ("Boost", ["boost", "planters"]), ("Quests", ["quests"]), ("Settings", ["settings"])]
+
     def __init__(self, root):
         self.root = root
         self.cfg = C.load()
@@ -800,13 +805,14 @@ class App:
 
         nav = ctk.CTkFrame(top, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
         nav.pack(side="left", expand=True)
-        for key, title, _ in self.PAGES:
+        self._nav_last = {}                            # onglet -> dernière page ouverte
+        for i, (title, keys) in enumerate(self.NAV):
             b = ctk.CTkButton(nav, text=title, width=20, height=34, corner_radius=17, font=font(13, True),
                               fg_color="transparent", hover_color=CARD_2, text_color=MUTED,
-                              command=lambda k=key: self.show_page(k))
+                              command=lambda t=title, k=keys: self.show_page(self._nav_last.get(t, k[0])))
             # assez loin du bord arrondi : sinon les coins carrés du bouton dépassent (thèmes clairs)
-            b.pack(side="left", padx=(9 if key == "gather" else 0, 9 if key == "settings" else 0), pady=5)
-            self.nav_buttons[key] = b
+            b.pack(side="left", padx=(9 if i == 0 else 0, 9 if i == len(self.NAV) - 1 else 0), pady=5)
+            self.nav_buttons[title] = b
 
         if FESTIVE:                                    # thème Beesmas : guirlande sous la barre
             lights = tk.Canvas(self.root, height=16, bg=BG, highlightthickness=0, bd=0)
@@ -827,6 +833,21 @@ class App:
         self.page_sub = label(titles, "", 14)
         self.page_sub.pack(anchor="w")
         self._titles_box = titles
+        # sous-onglets des pages regroupées (Collect : Collect/Kill · Beesmas…)
+        self._subnavs, self._sub_buttons = {}, {}
+        names = {key: title for key, title, _ in self.PAGES}
+        for title, keys in self.NAV:
+            if len(keys) < 2:
+                continue
+            box = ctk.CTkFrame(self.title_row, fg_color=CARD, corner_radius=22, border_width=1,
+                               border_color=BORDER)
+            for i, key in enumerate(keys):
+                b = ctk.CTkButton(box, text=names[key], width=20, height=34, corner_radius=17,
+                                  font=font(13, True), fg_color="transparent", hover_color=CARD_2,
+                                  text_color=MUTED, command=lambda k=key: self.show_page(k))
+                b.pack(side="left", padx=(9 if i == 0 else 0, 9 if i == len(keys) - 1 else 0), pady=5)
+                self._sub_buttons[key] = b
+            self._subnavs[title] = box
 
         # ---- pages ----
         self.content = ctk.CTkFrame(main, fg_color="transparent")
@@ -930,11 +951,17 @@ class App:
         elif not self.title_row.winfo_ismapped():
             self.title_row.pack(fill="x", padx=32, pady=(22, 2), before=self.content)
         self._raise(self.pages[key])
-        self._nav_active = key
-        for k, b in self.nav_buttons.items():
-            active = k == key
+        group = next(t for t, keys in self.NAV if key in keys)
+        self._nav_last[group] = key
+        for name, b in [*self.nav_buttons.items(), *self._sub_buttons.items()]:
+            active = name in (group, key)
             b.configure(hover_color=SEL_HOVER if active else CARD_2, fg_color=SEL if active else "transparent",
                         text_color=ON_SEL if active else MUTED)
+        for t, box in self._subnavs.items():
+            if t == group:
+                box.pack(side="right")
+            else:
+                box.pack_forget()
         _, title, sub = next(p for p in self.PAGES if p[0] == key)
         self.page_title.configure(text=title)
         self.page_sub.configure(text=sub)
@@ -1041,7 +1068,7 @@ class App:
         tags.place(x=16, y=16)
         ctk.CTkLabel(tags, text="●  LIVE", font=font(11, True), text_color=TEXT, fg_color=BG, corner_radius=13,
                      height=26, width=70).pack(side="left", padx=(0, 6))
-        self.live_res = ctk.CTkLabel(tags, text=f"{self.cfg.get('bg_resolution', '1280x720').replace('x', '×')} · background",
+        self.live_res = ctk.CTkLabel(tags, text=self._live_res_text(None),
                                      font=font(11, mono=True), text_color=MUTED, fg_color=BG, corner_radius=13,
                                      height=26)
         self.live_res.pack(side="left")
@@ -3288,6 +3315,7 @@ class App:
         self._stream_want = {}            # cible -> taille voulue, mis à jour par l'interface
         self._stream_out = {}             # cible -> dernière image prête
         self._stream_err = None
+        self._stream_size = None          # vraie taille de l'image du jeu
         self._viewer_frames = []
         self._live_mask = (None, None)
 
@@ -3302,6 +3330,7 @@ class App:
                     continue
                 try:
                     frame = s.capture.grab()
+                    self._stream_size = frame.size
                     out = {}
                     if "live" in want:
                         out["live"] = self._draw_live_overlay(
@@ -3320,6 +3349,23 @@ class App:
 
         threading.Thread(target=worker, daemon=True).start()
         self._stream_show()
+
+    def _live_res_text(self, size):
+        """Étiquette de la vue du jeu. `size` : taille de la dernière image reçue (jeu lancé), sinon
+        le réglage. La taille de gamescope est fixée à son lancement : si le réglage a changé
+        depuis, on le dit."""
+        wanted = self.cfg.get("bg_resolution", "1280x720").replace("x", "×")
+        if size is None:
+            return f"{wanted} · background"
+        actual = f"{size[0]}×{size[1]}"
+        return f"{actual} · background" if actual == wanted else f"{actual} · {wanted} after game restart"
+
+    def _update_live_res(self, ready):
+        if not ready:
+            self._stream_size = None
+        txt = self._live_res_text(self._stream_size)
+        if txt != self.live_res.cget("text"):
+            self.live_res.configure(text=txt)
 
     def _update_live_speed(self):
         e = self.engine
@@ -3420,6 +3466,7 @@ class App:
         if ready and "log" in out:
             self._show_preview(out["log"])
         self._update_live_speed()
+        self._update_live_res(ready)
         if getattr(self, "live_phase", None) is not None:
             self._overlay_spec = (self.live_phase.cget("text"), self.live_res.cget("text"),
                                   self._live_speed_text or "", self._live_hover)

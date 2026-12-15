@@ -1,6 +1,7 @@
 """Moteur de Natrux : reprise fidèle de la boucle de Natro Macro
 (reset → trajet → arroseur → motif → retour → conversion, collectes, boosters).
 """
+import math
 import re
 import threading
 import time
@@ -1156,6 +1157,7 @@ class Engine(threading.Thread):
         rot_dir, rot_n = slot.get("rotate_dir", "None"), int(slot.get("rotate_times", 1))
         if rot_dir != "None":
             self.send_keys(f"{{{self.k('rot_left' if rot_dir == 'Left' else 'rot_right')} {rot_n}}}")
+        self.remember_sprinklers()
         facing = 0
         loc = slot["sprinkler_loc"]
         if ((field == "Pine Tree" and loc in ("Upper", "Upper Left") and rot_dir == "Left" and rot_n == 1)
@@ -1222,7 +1224,7 @@ class Engine(threading.Thread):
             nonlocal false_full
             if not (r and r.startswith("Bag") and recenter) or false_full >= 5:
                 return True
-            self.drift_compensation()
+            self.drift_compensation(0.35)
             t = time.time() + 0.3                  # une lecture du sac faite après le retour
             for _ in range(30):
                 self.wait(0.1)
@@ -1296,7 +1298,7 @@ class Engine(threading.Thread):
             # (ou sortir du champ), on revient d'abord sur l'arroseur
             if self.cfg.get("sprinkler_type") == "Supreme" and self.vision.available():
                 self.set_phase("Back to the sprinkler")
-                self.drift_compensation()
+                self.drift_compensation(0.35)
             self.set_phase("Returning to hive")
             self.wh_status("Traveling: Hive")
             if self.run_script("wf", natro.path_id(field)):
@@ -1309,71 +1311,155 @@ class Engine(threading.Thread):
         self.record_stop(keep=False)
         self.reset_character(convert=True)
 
-    def drift_compensation(self):
-        """nm_fieldDriftCompensation de Natro : si le Supreme Saturator n'est plus au milieu de
-        l'écran, on marche vers lui jusqu'à ce qu'il y revienne (6 s au plus). Le joueur reste
-        ainsi au centre de son champ au lieu de dériver au fil des passages du motif."""
-        f = self.frame()
-        if f is None:
+    def remember_sprinklers(self):
+        """Juste après la pose : on est sur NOTRE arroseur. Les autres Supreme Saturators visibles
+        sont à d'autres joueurs ; on retient où ils sont par rapport au nôtre (parts d'écran)."""
+        self._other_sprinklers = []
+        if self.cfg.get("sprinkler_type") != "Supreme" or not self.vision.available():
             return
+        for _ in range(6):                           # leur halo change de couleur : plusieurs images
+            self.wait(0.1)
+            f = self.frame()
+            if f is None:
+                return
+            H, W = f.shape[:2]
+            for x, y, top in self.vision.sprinklers(f, 0.45):
+                dx, dy = x / W - 0.5, y / H - 0.5
+                if (top and math.hypot(dx, dy) > 0.12
+                        and all(math.hypot(dx - ox, dy - oy) > 0.05 for ox, oy in self._other_sprinklers)):
+                    self._other_sprinklers.append((dx, dy))
+        if self._other_sprinklers:
+            self.dlog(f"{len(self._other_sprinklers)} other Supreme Saturator(s) around: ignoring them")
+
+    def our_sprinkler(self, f, reach, near=None):
+        """Notre Supreme Saturator dans l'image, en parts d'écran depuis le centre (dx, dy), ou
+        None. `near` : où il était à l'image d'avant (on suit le même au lieu de sauter sur un autre)."""
         H, W = f.shape[:2]
-        left, right, up, down = W / 2.14, W / 1.88, H / 2.14, H / 1.88
-        pos = self.vision.locate_sprinkler(f)
+        cands = [(x / W - 0.5, y / H - 0.5, top)
+                 for x, y, top in self.vision.sprinklers(f, min(reach + 0.1, 0.45))]
+        if near is not None:
+            cands = [c for c in cands if math.hypot(c[0] - near[0], c[1] - near[1]) < 0.15]
+            cands.sort(key=lambda c: math.hypot(c[0] - near[0], c[1] - near[1]) + (0 if c[2] else 0.05))
+            return cands[0][:2] if cands else None
+        others = getattr(self, "_other_sprinklers", [])
+        best = None
+        for dx, dy, top in cands:
+            d = math.hypot(dx, dy)
+            if d > reach or (not top and d > 0.12):  # trop loin, ou loin sans pot jaune : pas sûr
+                continue
+            # si c'était celui d'un autre joueur, le nôtre serait à (dx - ox, dy - oy) : on garde
+            # l'explication qui demande la plus petite dérive
+            if any(math.hypot(dx - ox, dy - oy) < d for ox, oy in others):
+                continue
+            # si c'est le nôtre, les autres doivent être à leur place autour de lui
+            seen = sum(any(math.hypot(dx + ox - cx, dy + oy - cy) < 0.08 for cx, cy, _ in cands)
+                       for ox, oy in others)
+            score = d - 0.15 * seen
+            if best is None or score < best[0]:
+                best = (score, (dx, dy))
+        return best[1] if best else None
+
+    def drift_compensation(self, reach=0.25):
+        """nm_fieldDriftCompensation de Natro : si notre Supreme Saturator n'est plus au milieu de
+        l'écran, on marche vers lui jusqu'à ce qu'il y revienne. Le joueur reste ainsi au centre de
+        son champ au lieu de dériver au fil des passages du motif. Pour ne jamais sortir du champ :
+        rien au-delà de `reach` (part de l'écran), distance de marche limitée, arrêt si on
+        s'éloigne."""
+        pos = None
+        for _ in range(8):                           # halo bleu ↔ cyan : pas visible à chaque image
+            f = self.frame()
+            if f is None:
+                return
+            pos = self.our_sprinkler(f, reach)
+            if pos is not None:
+                break
+            self.wait(0.08)
         if pos is None:
-            self.dlog("Drift: sprinkler not seen on screen, can't recenter")
+            self.dlog("Drift: our sprinkler not seen near the middle of the screen, can't recenter")
             if not getattr(self, "_drift_shot", False):      # une image par session pour comprendre
                 self._drift_shot = True
                 self.debug_shot("drift")
             return
+        for n in range(2):                           # 2e tour : petite correction si on l'a dépassé
+            pos = self._walk_to_sprinkler(pos, reach, first=n == 0)
+            if pos is None:
+                return
+
+    # zone « au milieu » de Natro : de 1/2,14 à 1/1,88 de l'écran
+    DRIFT_LO, DRIFT_HI = 1 / 2.14 - 0.5, 1 / 1.88 - 0.5
+
+    def _walk_to_sprinkler(self, pos, reach, first=True):
+        """Un trajet vers l'arroseur vu en `pos`. Renvoie sa position s'il faut encore corriger."""
+        lo, hi = self.DRIFT_LO, self.DRIFT_HI
         x, y = pos
-        if left <= x <= right and up <= y <= down:
-            self.dlog("Drift: centred on the sprinkler")
-            return
         held = {}
-        if x < left:
+        if x < lo:
             held["h"] = "left"
-        elif x > right:
+        elif x > hi:
             held["h"] = "right"
-        if y < up:
+        if y < lo:
             held["v"] = "forward"
-        elif y > down:
+        elif y > hi:
             held["v"] = "back"
-        self.dlog(f"Drift: sprinkler at {x * 100 // W} %, {y * 100 // H} % of the screen → "
+        if not held:
+            if first:
+                self.dlog("Drift: centred on the sprinkler")
+            return None
+        self.dlog(f"Drift: sprinkler at {50 + x * 100:.0f} %, {50 + y * 100:.0f} % of the screen → "
                   f"walking {'+'.join(held.values())}")
+        # au plus ~1/4 d'écran ≈ 20 à 25 studs : au-delà on ne suit plus le bon arroseur
+        limit = min((5 + 120 * reach) / max(self.current_speed(), 1.0), 6)
+        best, best_t = math.hypot(x, y), self.clock
+        why = None
         for a in held.values():
             self.kb.down(self.key(a))
         t0 = self.clock
         try:
-            while held and self.clock - t0 < 6:
-                if held.get("h") == "left" and x >= left or held.get("h") == "right" and x <= right:
+            while held:
+                if held.get("h") == "left" and x >= lo or held.get("h") == "right" and x <= hi:
                     self.kb.up(self.key(held.pop("h")))
-                if held.get("v") == "forward" and y >= up or held.get("v") == "back" and y <= down:
+                if held.get("v") == "forward" and y >= lo or held.get("v") == "back" and y <= hi:
                     self.kb.up(self.key(held.pop("v")))
                 if not held:
                     break
-                self.wait(0.02)
+                if self.clock - t0 >= limit:
+                    why = "walked far enough"
+                    break
+                self.wait(0.01)
                 f = self.frame()
-                pos = self.vision.locate_sprinkler(f) if f is not None else None
-                if pos is None:                      # perdu de vue : on attend un peu (0,5 s)
+                pos = self.our_sprinkler(f, reach, (x, y)) if f is not None else None
+                if pos is None:                      # perdu de vue : on s'arrête et on attend un peu
                     for a in held.values():
                         self.kb.up(self.key(a))
-                    for _ in range(25):
+                    t_lost = self.clock
+                    while pos is None and self.clock - t_lost < 0.8:
                         self.wait(0.02)
                         f = self.frame()
-                        pos = self.vision.locate_sprinkler(f) if f is not None else None
-                        if pos is not None:
-                            break
+                        pos = self.our_sprinkler(f, reach, (x, y)) if f is not None else None
                     if pos is None:
                         self.dlog("Drift: lost the sprinkler while walking to it")
-                        return
+                        return None
+                    paused = self.clock - t_lost
+                    t0, best_t = t0 + paused, best_t + paused
                     for a in held.values():
                         self.kb.down(self.key(a))
                 x, y = pos
+                d = math.hypot(x, y)
+                if d < best - 0.01:
+                    best, best_t = d, self.clock
+                elif d > best + 0.08 or self.clock - best_t > 0.7:
+                    why = "not getting any closer"
+                    break
         finally:
             for a in ("left", "right", "forward", "back"):
                 self.kb.up(self.key(a))
-        self.dlog(f"Drift: {'back on' if not held else 'still off'} the sprinkler after "
-                  f"{self.clock - t0:.1f} s")
+        if why:
+            self.dlog(f"Drift: stopped after {self.clock - t0:.1f} s ({why})")
+            return None
+        self.dlog(f"Drift: back on the sprinkler after {self.clock - t0:.1f} s")
+        self.wait(0.1)
+        f = self.frame()
+        return self.our_sprinkler(f, reach, (x, y)) if f is not None else None
 
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
@@ -1706,9 +1792,9 @@ class Engine(threading.Thread):
         while True:
             for slot in slots:
                 if self.vision.available():
-                    # fenêtre d'amulette restée ouverte (reconnexion…) : Keep Old, sauf si on
-                    # l'a laissée exprès au joueur (réglage « I choose » / « Best one » pas sûr)
-                    machines.amulet_prompt(self, "keep")
+                    # fenêtre d'amulette restée ouverte (reconnexion…) : le réglage de cette
+                    # amulette, reconnue à son titre (sinon le plus prudent des trois)
+                    machines.amulet_prompt(self)
                 self.close_bee_card()
                 self.night.run()                    # nuit : Night Memory Match, Vicious Bee
                 if self.bosses.mondo_due():

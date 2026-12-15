@@ -183,11 +183,25 @@ def amulet_prompt(e, decision=None, kind=""):
     hit = None
     if win is None:
         hit = _find_keep(e, f, W, H)
+        if hit is None and getattr(e, "_amulet_waiting", False):
+            # laissée au joueur : une seule image ratée (effet, jeton devant) ne veut pas dire qu'il
+            # a choisi, sinon on cliquerait Keep Old à sa place juste après
+            for _ in range(4):
+                e.wait(0.3)
+                f, W, H, oy = geo(e)
+                if f is None:
+                    return True
+                win = amulets.find_window(f)
+                hit = None if win is not None else _find_keep(e, f, W, H, force=True)
+                if win is not None or hit is not None:
+                    return True
         if hit is None:
             e._amulet_waiting = False             # plus de fenêtre : le joueur a choisi
             return False
     if getattr(e, "_amulet_waiting", False):
         return True                               # déjà laissée au joueur : on n'y touche pas
+    if not decision and not kind and win is not None:
+        kind = amulets.kind_of(f, win)            # trouvée en cours de route : on lit son titre
     decision = decision or amulets.mode(e.cfg, kind)
     if hasattr(e, "debug_shot"):
         e.debug_shot("amulet")                    # ce que Natrux a vu

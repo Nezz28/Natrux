@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Drift compensation no longer follows another player's Supreme Saturator out of the field. Right
+  after placing yours, Natrux notes where the others are; it then keeps the same sprinkler from one
+  image to the next, ignores cyan things too big to be one (bubbles, balloons, hives) and anything
+  far from the middle of the screen, and stops if it isn't getting closer or has walked far enough.
+- Drift compensation at 1080p: the sprinkler search only reads the middle of the screen (about 4x
+  faster), so the character overshoots less when it walks fast, and a short second correction
+  follows if it did. The sprinkler's glow changes colour, so several images are tried before giving up.
+- Live view: the resolution label shows the real size of the game's image, follows the setting, and
+  says when a new resolution needs a game restart.
+- Amulets: a window found between two gathers follows that amulet's own setting (its name is read
+  in the title) instead of always Keep Old. With « I choose », one missed image no longer makes
+  Natrux click Keep Old for you. The Replace button is no longer mixed up with green grass behind it.
+- Top bar: 6 tabs instead of 8. Beesmas is now inside Collect and Planters inside Boost, with
+  sub-tabs next to the page title.
 - Stat Monitor: Tide Power (the Tide Popper's stacks, 1 per bubble popped, up to 500) is read from
   the buff bar and shown in the BUFFS panel next to Tide Blessing (the wave). Its reference icon
   was taken from a real capture (`ui/buffs/tidepower.png`); found with the right number on 6

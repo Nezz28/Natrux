@@ -64,7 +64,7 @@ Coconut Crab. For new amulets you choose: **Keep old**, **Best one** (Natrux com
 
 **Boost** — field boosters, Auto Field Boost, hotbar items, Sticker Stack and Wind Shrine.
 
-**Planters** — like Natro: **Manual** (you pick the planter and field of each of your 3 planters,
+**Planters** (Boost tab) — like Natro: **Manual** (you pick the planter and field of each of your 3 planters,
 with cycles) or **Planters+** (Natrux picks them from your nectars, priorities and allowed
 planters / fields). Places them from your inventory, harvests them and picks up the loot.
 
@@ -72,7 +72,7 @@ planters / fields). Places them from your inventory, harvests them and picks up 
 finished quests, takes new ones, gathers where they need it (and comes back as soon as it's done),
 feeds bees exactly what's missing, gives up on fields that take too long (random petals…).
 
-**Beesmas** — Beesmas collectibles, the snow machine, the Honey Wreath. Two Christmas themes too.
+**Beesmas** (Collect tab) — Beesmas collectibles, the snow machine, the Honey Wreath. Two Christmas themes too.
 
 **Always running** — background mode (gamescope), reconnects on disconnects and AFK kicks, waits
 for the internet to come back, optional scheduled reconnect.

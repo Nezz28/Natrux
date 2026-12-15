@@ -62,7 +62,8 @@ def find_window(f):
         if cb - ca > 320:
             continue
         gx0 = cb + 2
-        gzone = green[ra:rb + 1, gx0:min(gx0 + (cb - ca) * 2 + 60, green.shape[1])]
+        # « Replace » a la même largeur que « Keep Old » : ne pas déborder sur l'herbe verte derrière
+        gzone = green[ra:rb + 1, gx0:min(gx0 + int((cb - ca) * 1.15) + 4, green.shape[1])]
         gcols = np.nonzero(gzone.sum(0) >= h * 0.5)[0] if gzone.size else np.array([])
         if gcols.size < 40:
             continue
@@ -72,6 +73,26 @@ def find_window(f):
         return {"keep": (x0 + ca, y0 + ra, x0 + cb, y0 + rb),
                 "replace": (x0 + gx0 + gcols[0], y0 + ra, x0 + gx0 + gcols[-1], y0 + rb)}
     return None
+
+
+def kind_of(f, win):
+    """Quelle amulette ? Lu dans le titre de la fenêtre (« Diamond Ant Amulet »…) : "Ant",
+    "King Beetle", "Shell", ou "" si on ne sait pas."""
+    from PIL import Image
+    from . import report
+    if not report.ocr_available():
+        return ""
+    x0, by0, x1 = win["keep"][0], win["keep"][1], win["replace"][2]
+    # tout le panneau en texte épars, puis seulement la bande du titre
+    for top, bottom, psm in ((300, 0, 11), (260, 178, 6)):
+        area = f[max(by0 - top, 0):max(by0 - bottom, 0), max(x0 - 15, 0):x1 + 15, :3]
+        if not area.size:
+            continue
+        txt = report.ocr_text(Image.fromarray(area.clip(0, 255).astype("uint8")), psm)
+        m = re.search(r"\b(ant|beetle|shell)\s+amulet", txt, re.I)
+        if m:
+            return {"ant": "Ant", "beetle": "King Beetle", "shell": "Shell"}[m[1].lower()]
+    return ""
 
 
 def center(box):

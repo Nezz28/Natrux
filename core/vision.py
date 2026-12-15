@@ -370,25 +370,58 @@ class Vision:
             return float((p.max(axis=2) < 70).mean())
         return dark(.20, .80) > 0.9 and min(dark(0, .15), dark(.85, 1)) < 0.85
 
-    def locate_sprinkler(self, f):
-        """nm_LocateSprinkler : le Supreme Saturator (bloc bleu cyan 0x01D8FF) le plus proche du
-        centre de l'écran, ou None. Bloc de 11x13 px à 1080p, mis à l'échelle de l'image."""
+    def sprinklers(self, f, reach=0.35):
+        """Supreme Saturators visibles à moins de `reach` (part de l'écran) du centre, du plus
+        proche au plus loin : [(x, y, top)]. Même couleur et même bloc que nm_LocateSprinkler de
+        Natro (bleu cyan 0x01D8FF, 11x13 px à 1080p), mais on regarde aussi la forme : plus gros
+        qu'un saturator = bulle, ballon ou ruche cyan, ignoré. `top` : le pot jaune du saturator
+        est bien visible juste au-dessus. Seul le milieu de l'écran est lu (rapide en 1080p)."""
         H, W = f.shape[:2]
-        top = self.oy(f) + 75
-        a = f[top:, :, :3].astype(np.int16)
-        m = np.all(np.abs(a - np.array((1, 216, 255), dtype=np.int16)) <= 50, axis=2)
+        x0, x1 = int(W * (0.5 - reach)), int(W * (0.5 + reach))
+        y0, y1 = max(int(H * (0.5 - reach)), self.oy(f) + 75), int(H * (0.5 + reach))
+        a = f[y0:y1, x0:x1, :3]
+        m = (a[..., 0] <= 51) & (a[..., 1] >= 166) & (a[..., 2] >= 205)
         if not m.any():
-            return None
+            return []
         k = H / 1080
         bw, bh = max(3, round(11 * k)), max(3, round(13 * k))
-        ii = np.pad(m.astype(np.int32).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        ii = np.pad(m.cumsum(0, dtype=np.int32).cumsum(1, dtype=np.int32), ((1, 0), (1, 0)))
         full = (ii[bh:, bw:] - ii[:-bh, bw:] - ii[bh:, :-bw] + ii[:-bh, :-bw]) == bw * bh
         ys, xs = np.nonzero(full)
-        if not len(ys):
-            return None
-        cx, cy = xs + bw / 2, ys + bh / 2 + top
-        i = int(np.argmin((cx - W / 2) ** 2 + (cy - H / 2) ** 2))
-        return float(cx[i]), float(cy[i])
+        # blocs voisins regroupés (grille de la taille d'un bloc) : un groupe = un objet
+        cells = {}
+        for cell, x, y in zip(zip((ys // bh).tolist(), (xs // bw).tolist()), xs.tolist(), ys.tolist()):
+            c = cells.get(cell)
+            if c is None:
+                cells[cell] = [x, y, x, y]
+            else:
+                c[0], c[1], c[2], c[3] = min(c[0], x), min(c[1], y), max(c[2], x), max(c[3], y)
+        out = []
+        while cells:
+            cell, box = cells.popitem()
+            todo = [cell]
+            while todo:
+                cy, cx = todo.pop()
+                for n in ((cy + dy, cx + dx) for dy in (-1, 0, 1) for dx in (-1, 0, 1)):
+                    c = cells.pop(n, None)
+                    if c is not None:
+                        box = [min(box[0], c[0]), min(box[1], c[1]), max(box[2], c[2]), max(box[3], c[3])]
+                        todo.append(n)
+            bx0, by0, bx1, by1 = box[0] + x0, box[1] + y0, box[2] + x0 + bw, box[3] + y0 + bh
+            if bx1 - bx0 > 130 * k or by1 - by0 > 150 * k:
+                continue
+            out.append(((bx0 + bx1) / 2, (by0 + by1) / 2, self._saturator_top(f, bx0, by0, bx1, k)))
+        return sorted(out, key=lambda c: (c[0] / W - 0.5) ** 2 + (c[1] / H - 0.5) ** 2)
+
+    @staticmethod
+    def _saturator_top(f, x0, y0, x1, k):
+        """Pot jaune pâle au-dessus du corps bleu, même à l'ombre (couleurs relatives)."""
+        a = f[max(int(y0 - 45 * k), 0):max(int(y0), 0), max(int(x0 - 8 * k), 0):int(x1 + 8 * k), :3]
+        if not a.size:
+            return False
+        r, g, b = (a[..., i].astype(np.float32) for i in range(3))
+        yellow = (r > 35) & (r > 0.72 * g) & (r < 1.35 * g) & (b < 0.88 * np.minimum(r, g))
+        return float(yellow.mean()) > 0.2
 
     def at_hive(self, f):
         """À sa ruche : texte de Natro (Windows) OU bouton « Make Honey » / « Collect Pollen »."""
