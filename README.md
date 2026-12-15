@@ -1,5 +1,7 @@
 # 🐝 Natrux — Natro Macro for Linux
 
+🌐 **Website and guide:** https://nezz28.github.io
+
 > **Unofficial project**, not made or supported by the NatroTeam. Made by Nezz27, with Claude (Anthropic).
 
 A Bee Swarm Simulator macro for **Nobara / Fedora**, with Roblox running through **Sober**.

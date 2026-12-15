@@ -3,9 +3,17 @@
 ## Unreleased
 
 - Natrux uses your desktop's mouse cursor theme, even when KDE or GNOME announces an old one to X11 apps.
-- Inventory: Natrux remembers where it found each item (planters, treats…) and scrolls straight there
-  the next time, instead of going down one notch at a time from the top. If the item moved, it looks
-  below then above and remembers the new place. It also stops at the end of the list.
+- Walking back to the hive: Natrux looks for your hive on both sides. It only went left, so when the path
+  ended a little too far left it walked away from your hive, then reset.
+- Less time away from the field:
+  - Inventory: Natrux reads the scrollbar to know where it is, jumps straight to where it last found an
+    item, and otherwise searches page by page, starting near the planters (it went down one notch at a
+    time from the top).
+  - Resets: it carries on as soon as your hive's button shows up (« Respawn delay » is now a maximum)
+    and turns the camera faster.
+  - Converting: the end is checked 4 times per second, and the 3 s pause afterwards is gone.
+  - Start: no second reset right after the hive check, no start delay in background mode.
+  - The log sums up each cycle: time in the field, and where the rest went.
 - Inventory: items cut off at the bottom of the list are scrolled into view before being dragged (the
   planter wasn't placed), and the scrollbar is no longer read as part of the name, which made Natrux
   miss items that were on screen (Red Clay Planter…).

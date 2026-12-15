@@ -110,14 +110,49 @@ def close_menu(e, tab):
         e.wait(0.5)
 
 
+ROW = 90                                      # hauteur d'une ligne de l'inventaire
+
+
+def scrollbar(e, f, top):
+    """(début de la piste, fin, début du curseur, fin) de la barre de défilement de l'inventaire, en y,
+    ou None. Elle est translucide : on la compare à sa bordure (x = 320-321), qui a le même décor
+    derrière elle. La piste est un peu plus claire que la bordure, le curseur bien plus."""
+    import numpy as np
+    y0 = top - 2
+    s = e.vision.sub(f, 306, y0, 16, f.shape[0] - y0)[:, :, :3].astype("float32").mean(2)
+    if s.shape[1] < 16:
+        return None
+    d = np.median(s[:, 3:11], axis=1) - s[:, 14:16].mean(1)
+
+    def run(ok, gap):
+        """Plus longue suite de lignes vraies, en tolérant des trous de `gap` lignes."""
+        best, start, last = (0, 0), None, None
+        for y in np.nonzero(ok)[0]:
+            if start is None or y - last > gap + 1:
+                start = y
+            last = y
+            if last + 1 - start > best[1] - best[0]:
+                best = (int(start), int(last) + 1)
+        return best
+
+    a, b = run((d > 15) & (d < 110), 14)
+    if a > 20 or b - a < 250:
+        return None
+    c, g = run(d[:b] > 50, 4)
+    if g - c < 12 or g - c > (b - a) * 0.9:
+        return None
+    return y0, y0 + max(b - 6, g), y0 + c, y0 + g       # tout en bas, il reste 6 pixels sous le curseur
+
+
 class _Inventory:
-    """Défilement de l'inventaire ouvert, en comptant les crans depuis le haut."""
+    """Défilement de l'inventaire ouvert. La barre de défilement dit où on en est : `offset`, en
+    pixels depuis le haut de la liste."""
+    notch = 100.0                             # pixels par cran de molette, mesuré en défilant
 
     def __init__(self, e, item, word=""):
         self.e, self.item = e, item
         self.word = word.lower()              # mot commun aux objets rangés avec lui (« planter »)
-        self.pos = None                       # crans depuis le haut (None : on ne sait pas encore)
-        self.absent = False                   # tout le groupe a été vu, l'objet n'y est pas
+        self.page = self.end = 0              # hauteur affichée, plus grand décalage possible
 
     def view(self):
         """(image, haut de la liste), une fois l'inventaire bien affiché, ou (None, 0)."""
@@ -131,78 +166,120 @@ class _Inventory:
             self.e.wait(0.1)
         return None, 0
 
+    def offset(self, f=None, top=0):
+        if f is None:
+            f, top = self.view()
+        bar = None if f is None else scrollbar(self.e, f, top)
+        if bar is None:
+            return None
+        a, b, c, d = bar
+        self.page = b - a
+        self.end = max(self.page * (self.page / (d - c) - 1), 1)
+        return min(max((c - a) / max(self.page - (d - c), 1), 0), 1) * self.end
+
+    def settle(self):
+        """Position, une fois la liste arrêtée."""
+        self.e.wait(0.12)
+        last = self.offset()
+        for _ in range(10):
+            self.e.wait(0.05)
+            now = self.offset()
+            if now is not None and now == last:
+                break
+            last = now
+        return last
+
+    def go(self, target):
+        """Va à cette position (à un demi-cran près), en vérifiant sur la barre. Renvoie la position."""
+        cur = self.offset()
+        stuck = 0
+        for _ in range(8):
+            if cur is None:
+                return None
+            target = min(max(target, 0), self.end)
+            n = round((target - cur) / self.notch)
+            if n == 0:
+                break
+            f, top = self.view()
+            self.e.scroll_at(30, top + 50, -n, pause=0)
+            new = self.settle()
+            if new is None:
+                return None
+            moved = (new - cur) / n
+            if abs(n) >= 3 and moved > 0 and 5 < new < self.end - 5:
+                _Inventory.notch = min(max(moved, 30.0), 300.0)
+            stuck = stuck + 1 if abs(new - cur) < 3 else 0
+            cur = new
+            if stuck >= 2 or (stuck and not 5 < cur < self.end - 5):
+                break                         # ne bouge plus (une fois peut être un cran perdu)
+        return cur
+
     def look(self):
-        """Hauteur de l'objet s'il est affiché. Coupé tout en bas, on descend encore un peu : on le
-        prenait hors de la liste, et rien n'était posé."""
-        y = None
-        for k in range(6):
+        """Hauteur de l'objet s'il est affiché, ramené à l'écran s'il est coupé en bas ou en haut (on
+        l'attrapait hors de la liste, et rien n'était posé)."""
+        for _ in range(4):
             f, top = self.view()
             y = None if f is None else locate_item(self.e, f, self.item, top)
-            if y is None or y <= f.shape[0] * 0.86 or k == 5:
-                break
-            self.move(-1)
-        return y
+            if y is None:
+                return None
+            at = self.offset(f, top)
+            if at is None:
+                return y if y <= f.shape[0] * 0.86 else None
+            self.at = at + y - top            # sa place dans la liste
+            low = y > top + self.page - ROW * 0.6
+            if low and at < self.end - 5:
+                self.go(at + self.page / 2)
+                continue
+            if abs((self.offset() or 0) - at) < 3:
+                return y                      # la liste n'a pas bougé pendant la lecture
+        return None
 
-    def move(self, notches, wait=0.5):
-        """Défile ; True si la liste a bougé (faux tout en haut et tout en bas)."""
-        before, top = self.view()
-        self.e.scroll_at(30, top + 50, notches)
-        self.e.wait(wait)
-        after, top2 = self.view()
-        if self.pos is not None:
-            self.pos = max(self.pos - notches, 0)
-        if before is None or after is None:
-            return False
-        a, b = (x[top:, 90:290, :3].astype("int16") for x in (before, after))
-        return float(abs(a - b).mean()) > 2
-
-    def to_top(self):
-        still = 0
-        for _ in range(12):                   # par paquets, jusqu'à ce que plus rien ne bouge
-            still = 0 if self.move(10, 0.2) else still + 1
-            if still >= 2:
-                break
-        self.pos = 0
-
-    def go(self, notches):
-        self.to_top()
-        if notches:
-            self.move(-notches)
-
-    def _group(self):
-        """(le groupe est à l'écran, la liste affichée commence avant lui), ou None si illisible."""
-        f, top = self.view()
-        words = [] if f is None else sorted(_titles(self.e, f, top), key=lambda w: w[2])
-        if not words:
-            return None
-        rows = [w[2] for w in words if w[0].lower().strip(" .,:") == self.word]
-        return bool(rows), not rows or words[0][2] < rows[0] - 45
-
-    def search_down(self, until):
-        """Descend cran par cran jusqu'à voir l'objet, au plus au cran `until`, en bas de la liste, ou
-        une fois passé tout son groupe."""
-        still = passed = 0
-        seen = whole = False
-        while True:
+    def scan(self, start, way):
+        """Parcourt la liste page par page depuis `start` (way : 1 vers le bas, -1 vers le haut),
+        jusqu'à l'objet, au bout de la liste, ou après le groupe d'objets de `word`."""
+        cur = self.go(start)
+        seen = False
+        for _ in range(60):
+            if cur is None:
+                return None
             y = self.look()
             if y is not None:
                 return y
-            g = self._group() if self.word else None
-            if g is not None:
-                if g[0] and not seen:
-                    seen, whole = True, g[1] or self.pos == 0
-                passed = passed + 1 if seen and not g[0] else 0
-            if self.pos >= until or still >= 3 or passed >= 3:
-                self.absent = whole and (passed >= 3 or still >= 3)
+            if self.word:
+                f, top = self.view()
+                words = [] if f is None else _titles(self.e, f, top)
+                if any(w[0].lower().strip(" .,:") == self.word for w in words):
+                    seen = True
+                elif seen and len(words) >= 4:
+                    return None
+            if (cur >= self.end - 5) if way > 0 else (cur <= 5):
                 return None
-            still = 0 if self.move(-1) else still + 1
+            new = self.go(cur + way * (self.page - 2 * ROW))
+            if new is not None and abs(new - cur) < 3:
+                return None
+            cur = new
+        return None
+
+    def slowly(self, max_scrolls):
+        """Barre illisible : comme Natro, tout en haut puis on descend peu à peu."""
+        f, top = self.view()
+        for i in range(max_scrolls):
+            y = None if f is None else locate_item(self.e, f, self.item, top)
+            if y is not None and y <= f.shape[0] * 0.86:
+                return y
+            self.e.scroll_at(30, top + 50, 100 if i == 0 else -1)
+            self.e.wait(0.4)
+            f, top = self.view()
+            if f is None:
+                return None
+        return None
 
 
 def inventory_search(e, item, max_scrolls=70, group=(), word=""):
-    """nm_InventorySearch : ouvre l'inventaire et cherche l'objet. Natrux retient où il l'a trouvé (en
-    crans depuis le haut) et y retourne d'un coup la fois suivante ; s'il n'y est plus, il cherche
-    autour, puis depuis le haut. `group` et `word` : objets rangés à côté et mot commun de leurs noms
-    (les planteurs) ; on commence près d'eux, et on s'arrête dès qu'ils ont tous été vus.
+    """nm_InventorySearch : ouvre l'inventaire et cherche l'objet. Natrux retient où il l'a trouvé et y
+    retourne d'un coup la fois suivante ; sinon il parcourt la liste page par page. `group` et `word` :
+    objets rangés à côté et mot commun de leurs noms (les planteurs) ; on commence près d'eux (ou par
+    le bas de la liste, où ils sont), et on s'arrête quand ils ont tous été vus.
     Renvoie (x, y) où attraper l'objet, ou None."""
     if not open_menu(e, "itemmenu"):
         e.log("[!] Couldn't open the inventory.")
@@ -211,27 +288,33 @@ def inventory_search(e, item, max_scrolls=70, group=(), word=""):
     f, _top = inv.view()
     if f is None:
         return None
+    H = f.shape[0]
     y = inv.look()                                           # déjà sous les yeux ?
-    if y is not None:
-        return 30, y
-    # le nombre de lignes visibles dépend de la hauteur de l'écran : une mémoire par taille
-    known = e.cfg.setdefault("inventory_pos", {}).setdefault(str(f.shape[0]), {})
-    if item in known:
-        inv.go(int(known[item]) + 2)                         # un peu plus bas : objet bien visible
+    if y is None and inv.offset() is None:
+        y = inv.slowly(max_scrolls)
+        return None if y is None else (30, y)
+    known = e.cfg.setdefault("inventory_at", {}).setdefault(str(H), {})
+    if y is None and item in known:
+        inv.go(known[item] - inv.page / 2)
         y = inv.look()
-        if y is not None:
-            return 30, y                                     # il n'a pas bougé
-    near = [int(known[g]) for g in (*group, item) if g in known]
-    starts = [max(min(near) - 8, 0)] if near else []
-    for start in starts + ([0] if 0 not in starts else []):
-        inv.go(start)
-        y = inv.search_down(max(max_scrolls, start + 15))
-        if y is not None or inv.absent:
-            break
+    if y is None:
+        near = sorted(known[g] for g in (*group, item) if g in known)
+        start = near[len(near) // 2] - inv.page / 2 if near else inv.end if word else 0
+        # deux passages décalés d'une demi-page : un nom mal lu une fois l'est rarement deux
+        for shift in (0, inv.page / 2):
+            begin = min(max(start - shift, 0), inv.end)
+            y = inv.scan(begin, 1) if begin < inv.end - 5 else None
+            if y is None and begin > 5:
+                y = inv.scan(begin, -1)
+            if y is not None:
+                break
+            if not near and not word:
+                start = inv.page                             # 2e passage, décalé
     if y is None:
         return None                                          # on garde la mémoire : il peut être posé
-    if known.get(item) != inv.pos:
-        known[item] = inv.pos
+    at = round(getattr(inv, "at", 0))
+    if at and abs(known.get(item, -999) - at) > 20:
+        known[item] = at
         try:
             e.save_cfg()
         except Exception:  # noqa: BLE001

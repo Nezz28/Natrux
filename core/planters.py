@@ -349,7 +349,6 @@ class Planters:
     def _not_found(self, pid):
         self.missing[pid] = time.time() + RETRY_S
         self.e.log(f"[!] Planters: no {name_of(pid)} planter in your inventory: skipping it for 30 min.")
-        self.e.debug_shot("planter_inventory")
         return 0
 
     def plant(self, i):
@@ -459,6 +458,8 @@ class Planters:
     def _in_inventory(self, pid):
         from . import feed
         back = self._search(pid)
+        if back is None:
+            self.e.debug_shot("planter_inventory")          # avant de fermer, pour voir la liste
         feed.close_menu(self.e, "itemmenu")
         return back is not None
 

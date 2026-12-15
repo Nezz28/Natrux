@@ -108,7 +108,8 @@ def _defaults():
         "blind_reset_rotation": 0,     # rotations « , » à faire après un reset sans détection
         "convert_max_s": 300,
         "convert_blind_s": 60,
-        "convert_extra_s": 3,
+        "convert_extra_s": 0,
+        "fast_waits": True,            # attentes fixes revues (voir load)
         "start_delay_s": 3,
         "capture_backend": "auto",
         "vision_enabled": True,
@@ -186,6 +187,8 @@ def load():
                                                                               cfg.get("bag_method"))
             if cfg.get("capture_backend") == "aucune":
                 cfg["capture_backend"] = "none"
+            if "fast_waits" not in loaded and loaded.get("convert_extra_s") == 3:
+                cfg["convert_extra_s"] = 0       # ancienne valeur par défaut : la fin est vue à l'écran
             cfg.pop("disable_tool_use", None)    # ancien réglage : remplacé par tool_mode (Click par défaut)
             cfg["version"] = 2
             return cfg
@@ -198,7 +201,7 @@ def load():
 # ---- import / export ----
 PERSONAL_KEYS = ("webhook_url", "private_server")       # jamais exportés sans le demander
 RUNTIME_KEYS = ("collect_last", "mob_last", "quests_done", "version", "mondo_last", "boss_kills",
-                "inventory_pos")
+                "inventory_at")
 
 
 def export_data(cfg, include_personal=False):

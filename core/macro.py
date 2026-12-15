@@ -60,6 +60,8 @@ class Engine(threading.Thread):
         self.hotbar_last = {}
         self.cycles = 0
         self.phase = ""
+        self._cat, self._cat_t, self.spent = "other", 0.0, {}    # où passe le temps (voir cycle_summary)
+        self._at_spawn = False                # on vient de réapparaître à sa ruche, sans avoir bougé
         self.stopped_by_user = False
         self.gather_check = None
         self._last_check = 0.0
@@ -200,12 +202,13 @@ class Engine(threading.Thread):
             self.kb.click()
             self.wait(0.05)
 
-    def scroll_at(self, x, y, notches):
+    def scroll_at(self, x, y, notches, pause=0.05):
         if self.mouse_move(x, y):
             for _ in range(abs(notches)):
                 self.check()
                 self.kb.wheel(1 if notches > 0 else -1)
-                self.wait(0.05)
+                if pause:
+                    self.wait(pause)
 
     def alert(self, message):
         """Message Discord qui te mentionne (Settings → General → Discord)."""
@@ -301,10 +304,31 @@ class Engine(threading.Thread):
         except Exception:  # noqa: BLE001
             pass
 
+    def spend(self, cat):
+        """Le temps qui suit compte pour `cat` (résumé de fin de cycle)."""
+        now = self.clock
+        self.spent[self._cat] = self.spent.get(self._cat, 0.0) + now - self._cat_t
+        self._cat, self._cat_t = cat, now
+
+    CATS = (("gathering", "field"), ("converting", "converting"), ("going to", "traveling"),
+            ("returning", "traveling"), ("back to", "traveling"), ("planters", "planters"),
+            ("collecting", "collecting"), ("looting", "collecting"), ("booster", "boosters"))
+
+    def cycle_summary(self):
+        """« 9 min 50 s in the field, 45 s elsewhere (converting 20 s, …) » depuis le dernier appel."""
+        self.spend(self._cat)
+        spent, self.spent = self.spent, {}
+        field = spent.pop("field", 0.0)
+        rest = sorted(((v, k) for k, v in spent.items() if v >= 1), reverse=True)
+        total = sum(spent.values())
+        return (f"{int(field) // 60} min {int(field) % 60:02d} s in the field, {total:.0f} s elsewhere"
+                + (f" ({', '.join(f'{k} {v:.0f} s' for v, k in rest)})" if rest else ""))
+
     def set_phase(self, text):
         self.phase = text
         self.status(text)
         low = text.lower()
+        self.spend(next((cat for start, cat in self.CATS if low.startswith(start)), "other"))
         self.stats.set_activity("gather" if low.startswith("gathering")
                                 else "convert" if low.startswith("converting") else "other")
 
@@ -640,7 +664,7 @@ class Engine(threading.Thread):
             ctx.only_keys = patterns.game_keys(self.cfg)
         t0 = self.clock
         if kind != "pattern":
-            self.hive_confirmed = False
+            self.hive_confirmed = self._at_spawn = False
             self.dlog(f"Path {kind}-{name}: start (speed {float(self.cfg['move_speed']):g})")
         prev_path, self._in_path = getattr(self, "_in_path", None), (None if kind == "pattern" else name)
         try:
@@ -667,7 +691,7 @@ class Engine(threading.Thread):
         data = C.load_path(name)
         if not data:
             return False
-        self.hive_confirmed = False
+        self.hive_confirmed = self._at_spawn = False
         start = self.clock
         pressed = set()
         try:
@@ -765,10 +789,9 @@ class Engine(threading.Thread):
     def face_away_from_hives(self):
         """Tour complet par huitièmes : la direction avec le plus de « nid d'abeille » est le mur de
         ruches. On s'y tourne puis on fait demi-tour."""
-        scores = []
+        scores, f = [], None
         for _ in range(8):
-            self.wait(0.3 + self.cfg["key_delay"] / 1000)
-            f = self.frame()
+            f = self._frame_after_turn(f)
             scores.append(self.vision.honeycomb(f) if f is not None else 0.0)
             self.send_keys(f"{{{self.k('rot_right')}}}")
         # lissé avec les voisins : face au mur de ruches, le jaune est au plus fort ET entouré de
@@ -785,6 +808,30 @@ class Engine(threading.Thread):
             self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
         self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
         return True
+
+    def _frame_after_turn(self, before):
+        """Image une fois la caméra tournée : dès que la vue a changé puis ne bouge plus, sinon après
+        le délai habituel (0,3 s). `before` : image d'avant la touche."""
+        limit = 0.3 + self.cfg["key_delay"] / 1000
+        if before is None:
+            self.wait(limit)
+            return self.frame()
+
+        def gap(a, b):
+            if a is None or b is None or a.shape != b.shape:
+                return 0.0
+            a, b = (x[::24, ::24, :3].astype("float32") for x in (a, b))
+            return float(abs(a - b).mean())
+        t0, last, changed = self.clock, before, False
+        while True:
+            self.wait(0.04)
+            f = self.frame()
+            if self.clock - t0 >= limit:
+                return f
+            changed = changed or gap(before, f) > 12
+            if changed and gap(last, f) < 2.5 and self.clock - t0 >= 0.1:
+                return f
+            last = f
 
     def set_hive_camera_direction_natro(self, rotations=4):
         if self.hive_down:
@@ -814,6 +861,7 @@ class Engine(threading.Thread):
         """Échap + R + Entrée, sans réorienter la caméra (comme nm_claimHiveSlot)."""
         self.set_shift_lock(False)
         self.kb.release_all()
+        self._at_spawn = False
         self.press_reset()
 
     def press_reset(self):
@@ -822,18 +870,37 @@ class Engine(threading.Thread):
         ouvert (touches perdues), on le ferme et on recommence."""
         kd = (250 + self.cfg["key_delay"]) / 1000
         for attempt in range(3):
+            f = self.frame() if self.vision.available() else None
+            was_home = f is None or self.vision.at_hive(f)
             self.tap("menu", 0.05)
             self.wait(kd + 0.35)
             self.tap("reset", 0.05)
             self.wait(kd + 0.25)
             self.tap("confirm", 0.05)
-            self.wait(float(self.cfg["respawn_delay"]))
+            self._wait_respawn(float(self.cfg["respawn_delay"]), was_home)
             f = self.frame() if self.vision.available() else None
             if f is None or not self.vision.esc_menu(f):
                 return
             self.log("[!] The Roblox menu stayed open after the reset: closing it and trying again.")
             self.tap("menu", 0.05)
             self.wait(1)
+
+    def _wait_respawn(self, limit, was_home):
+        """Attend de réapparaître : au plus `limit` s, moins si le bouton de sa ruche (« Make Honey »…)
+        se montre avant. S'il était déjà là avant le reset, il ne prouve rien : on attend tout."""
+        t0, seen = self.clock, 0
+        if not was_home:
+            self.wait(min(1.5, limit))
+            while self.clock - t0 < limit:
+                f = self.frame()
+                home = f is not None and not self.vision.esc_menu(f) and self.vision.at_hive(f)
+                seen = seen + 1 if home else 0
+                if seen >= 3:
+                    self.wait(min(0.5, max(limit - (self.clock - t0), 0)))    # la caméra se pose
+                    self.dlog(f"Back at the hive after {self.clock - t0:.1f} s")
+                    return
+                self.wait(0.1)
+        self.wait(max(limit - (self.clock - t0), 0))
 
     def claim_prompt(self):
         """Bouton « Claim Hive » (E) visible en haut de l'écran ?"""
@@ -849,6 +916,7 @@ class Engine(threading.Thread):
         self.raw_reset()
         f = self.frame()
         if f is None or self.vision.at_hive(f):
+            self._at_spawn = f is not None              # le prochain reset n'a plus qu'à s'orienter
             return True
         return not self.detect_spawn()
 
@@ -924,9 +992,12 @@ class Engine(threading.Thread):
             if convert:
                 self.convert()
             return
+        self.spend("resets")
         for attempt in range(3):
-            self.log("Resetting character.")
-            self.press_reset()
+            fresh, self._at_spawn = self._at_spawn and not force, False
+            if not fresh:
+                self.log("Resetting character.")
+                self.press_reset()
             if not self.vision.available():
                 rot = int(self.cfg.get("blind_reset_rotation", 0))
                 if rot:
@@ -1321,7 +1392,7 @@ class Engine(threading.Thread):
             # (ou sortir du champ), on revient d'abord sur l'arroseur
             if self.cfg.get("sprinkler_type") == "Supreme" and self.vision.available():
                 self.set_phase("Back to the sprinkler")
-                self.drift_compensation(0.35)
+                self.drift_compensation(0.35, tries=20)
             self.set_phase("Returning to hive")
             self.wh_status("Traveling: Hive")
             if self.run_script("wf", natro.path_id(field)):
@@ -1382,14 +1453,14 @@ class Engine(threading.Thread):
                 best = (score, (dx, dy))
         return best[1] if best else None
 
-    def drift_compensation(self, reach=0.25):
+    def drift_compensation(self, reach=0.25, tries=8):
         """nm_fieldDriftCompensation de Natro : si notre Supreme Saturator n'est plus au milieu de
         l'écran, on marche vers lui jusqu'à ce qu'il y revienne. Le joueur reste ainsi au centre de
         son champ au lieu de dériver au fil des passages du motif. Pour ne jamais sortir du champ :
         rien au-delà de `reach` (part de l'écran), distance de marche limitée, arrêt si on
         s'éloigne."""
         pos = None
-        for _ in range(8):                           # halo bleu ↔ cyan : pas visible à chaque image
+        for _ in range(tries):                       # halo bleu ↔ cyan : pas visible à chaque image
             f = self.frame()
             if f is None:
                 return
@@ -1484,6 +1555,43 @@ class Engine(threading.Thread):
         f = self.frame()
         return self.our_sprinkler(f, reach, (x, y)) if f is not None else None
 
+    def _sweep_for_hive(self):
+        """Longe les ruches jusqu'au bouton de la sienne. Natro ne cherche que vers la gauche : arrivé
+        un peu trop à gauche, on s'éloignait de sa ruche. Les trajets de Natro finissent devant la
+        ruche 3 si c'est la nôtre (un peu à droite d'abord, alors), sinon à droite de toutes."""
+        slot = int(self.cfg.get("hive_slot", 1))
+        far = 9.2 * slot + 12                       # tuiles ; 9,2 d'une ruche à l'autre
+        legs = ([("right", 8), ("left", 26), ("right", 40), ("left", 30)] if slot == 3
+                else [("left", far), ("right", far + 10), ("left", 12)])
+        passed = False
+        for way, tiles in legs:
+            skip = 4 if passed else 0               # studs : au demi-tour, l'image est encore en retard
+            if passed:
+                tiles = 14                          # on vient de la dépasser : elle est juste à gauche
+            # vers la droite on la dépasse, pour toujours s'y arrêter en venant de la droite : les
+            # trajets suivants partent ainsi du même endroit qu'avec Natro
+            passed, dist = False, 0.0
+            v, t = self.current_speed(), self.clock
+            self.kb.down(self.key(way))
+            try:
+                while dist < 4 * tiles:
+                    f = self.frame()
+                    if f is not None and dist >= skip and self.vision.confirm_at_hive(f):
+                        if way == "left":
+                            return True
+                        passed = True
+                    elif passed:
+                        break
+                    self.wait(0.01)
+                    if self.clock - t >= 0.05:
+                        v2, t2 = self.current_speed(), self.clock
+                        dist += (v + v2) / 2 * (t2 - t)
+                        v, t = v2, t2
+            finally:
+                self.kb.up(self.key(way))
+            self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} ({dist / 4:.0f} tiles)")
+        return False
+
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
         if not self.vision.available():
@@ -1501,17 +1609,7 @@ class Engine(threading.Thread):
                 self._arrival = self.screen.grab()     # où le trajet de retour nous a laissés
             except Exception:  # noqa: BLE001
                 self._arrival = None
-            self.kb.down(self.key("left"))
-            try:
-                end = self.clock + 15
-                while self.clock < end:
-                    f = self.frame()
-                    if f is not None and self.vision.confirm_at_hive(f):
-                        confirmed = True
-                        break
-                    self.wait(0.01)
-            finally:
-                self.kb.up(self.key("left"))
+            confirmed = self._sweep_for_hive()
         if confirmed:
             for i in range(1, 11):
                 if i == 10:
@@ -1523,7 +1621,10 @@ class Engine(threading.Thread):
                     self.hive_confirmed = True      # nm_findHiveSlot : HiveConfirmed := 1
                     self.convert()
                     return True
-                self.nm_walk(1.5, "right")
+                if i <= 5:
+                    self.nm_walk(1.5, "right")      # dépassée en arrivant de la droite
+                else:
+                    self.nm_walk(3, "left")         # toujours rien : de l'autre côté, alors
         self.log("Hive not found while walking: resetting.")
         self.alert("↩️ Walk back missed the hive: the macro reset your character.")
         img = getattr(self, "_arrival", None)
@@ -1561,25 +1662,28 @@ class Engine(threading.Thread):
         if not use_vision and not bag_known:
             self.wait(float(self.cfg.get("convert_blind_s", 60)))
         elif not bag_known or pct is None or pct > 0:
-            zero = 0
+            zero, gone, tapped = None, 0, self.clock
             while self.clock - start < float(self.cfg["convert_max_s"]):
-                self.wait(1)
+                self.wait(0.25)
                 pct = self.bag_percent()
                 if pct is not None:
                     self.status(f"Converting — bag {pct} %")
                 if use_vision:
                     f = self.frame()
                     if f is not None:
-                        if self.vision.make_honey(f):
+                        # une seconde entre deux E : le premier arrêterait la conversion
+                        if self.clock - tapped >= 1 and self.vision.make_honey(f):
                             self.tap("interact", 0.1)
-                        if not self.vision.e_prompt(f):
+                            tapped = self.clock
+                        gone = 0 if self.vision.e_prompt(f) else gone + 1
+                        if gone >= 2 and self.clock - start >= 1:    # il change de texte au début
                             break
                         if self.vision.balloon(f):
                             balloon_done = True
                             break
                 if bag_known:
-                    zero = zero + 1 if pct == 0 else 0
-                    if zero >= 2:
+                    zero = None if pct != 0 else self.clock if zero is None else zero
+                    if zero is not None and self.clock - zero >= 1:
                         break
         self.log(f"Bag converted ({int(self.clock - start)} s).")
         mode = self.cfg.get("convert_balloon", "Gather")
@@ -1592,15 +1696,18 @@ class Engine(threading.Thread):
             if not balloon_done:
                 self.set_phase("Converting balloon")
                 self.wh_status("Converting: Balloon", webhook.HONEY, screen=True)
-                b0 = self.clock
+                b0 = tapped = self.clock
+                gone = 0
                 while self.clock - b0 < 600:
-                    self.wait(1)
+                    self.wait(0.25)
                     f = self.frame()
                     if f is None:
                         continue
-                    if self.vision.make_honey(f):
+                    if self.clock - tapped >= 1 and self.vision.make_honey(f):
                         self.tap("interact", 0.1)
-                    if not self.vision.e_prompt(f) or self.vision.balloon(f):
+                        tapped = self.clock
+                    gone = 0 if self.vision.e_prompt(f) else gone + 1
+                    if gone >= 2 and self.clock - b0 >= 1 or self.vision.balloon(f):
                         break
             self.last_balloon = time.time()
             self.log("Balloon converted.")
@@ -1830,7 +1937,7 @@ class Engine(threading.Thread):
                 self.gather(self.quests.next_slot() or slot)
                 self.cycles += 1
                 self.stats.cycles = self.cycles
-                self.log(f"Cycle {self.cycles} done.")
+                self.log(f"Cycle {self.cycles} done: {self.cycle_summary()}.")
                 self.sample_honey()
 
     def run(self):
@@ -1842,7 +1949,8 @@ class Engine(threading.Thread):
                 return
             if self.job is Engine.main_loop:
                 delay = float(self.cfg.get("start_delay_s", 3))
-                if delay:
+                from . import background
+                if delay and self.screen.backend != background.LABEL:   # en arrière-plan : rien à faire passer devant
                     self.set_phase(f"Starting in {delay:.0f} s — bring Roblox to the front")
                     self.wait(delay)
             self.job(self)
