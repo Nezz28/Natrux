@@ -132,6 +132,9 @@ def find_yes(e, f, W, H, ocr=False):
     comme Natro), sinon le mot « Yes » lu par tesseract (le rendu de Sober diffère parfois)."""
     from . import machines, report
     pos = machines.seek(e, "general/yes", W // 2 - 250, H // 2 - 52, 500, 150, 2, f)
+    if pos and machines.is_loss(e, f, pos):
+        machines.close_question(e)
+        return None
     if pos or not ocr or not report.ocr_available():
         return pos
     from PIL import Image
@@ -139,7 +142,8 @@ def find_yes(e, f, W, H, ocr=False):
     crop = e.vision.sub(f, x0, y0, 600, 300).clip(0, 255).astype("uint8")
     for txt, wx, wy, ww, wh in report.ocr_words(Image.fromarray(crop), 11):
         if txt.lower().strip(".!?") == "yes":
-            return x0 + wx + ww // 2, y0 + wy + wh // 2
+            pos = x0 + wx + ww // 2, y0 + wy + wh // 2
+            return None if machines.is_loss(e, f, pos) else pos
     return None
 
 

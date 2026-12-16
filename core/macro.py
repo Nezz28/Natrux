@@ -196,8 +196,17 @@ class Engine(threading.Thread):
         self.wait(0.04)
         return True
 
+    def on_help_button(self, x, y):
+        """Jamais de clic sur le « ? » en haut à droite : il ouvre le tutoriel, qui cache tout."""
+        size = self.vision.screen_size
+        if size is None:
+            return False
+        reg = self.vision.region()
+        W = reg[2] - reg[0] if reg else size[0]
+        return vision_mod.help_button(x, y, W, 22)
+
     def click_at(self, x, y):
-        if self.mouse_move(x, y):
+        if not self.on_help_button(x, y) and self.mouse_move(x, y):
             self.wait(0.03)
             self.kb.click()
             self.wait(0.05)
@@ -961,24 +970,35 @@ class Engine(threading.Thread):
 
     # =============================================================== reset
     def close_bee_card(self):
-        """Ferme la fenêtre d'infos d'une abeille si un clic l'a ouverte (croix rouge en haut)."""
+        """Ferme ce qu'un clic perdu a pu ouvrir : question Yes / No, infos d'une abeille, tutoriel,
+        inventaire ou stickers."""
         if not self.vision.available():
             return False
+        machines.close_question(self)
+        closed = False
         for _ in range(3):
             f = self.frame()
-            pos = vision_mod.bee_card_close(f)
+            if f is None:
+                return closed
+            oy = self.vision.oy(f)
+            pos = vision_mod.bee_card_close(f, oy)
             if pos is None:
-                return False
+                break
             self.click_at(*pos)
             self.wait(0.3)
-            oy = self.vision.oy(f)
             self.mouse_move(350, oy + 100)
             self.wait(0.3)
-            if vision_mod.bee_card_close(self.frame()) is None:
-                self.log("Closed a bee's info window (opened by a click).")
-                return True
-        self.debug_shot("bee_card")
-        return False
+            if vision_mod.bee_card_close(self.frame(), oy) is None:
+                self.log("Closed a window opened by a stray click.")
+                closed = True
+                break
+        else:
+            self.debug_shot("bee_card")
+        from . import feed
+        if feed.menu_open(self, "itemmenu"):
+            feed.close_menu(self, "itemmenu")
+            closed = True
+        return closed
 
     def reset_character(self, convert=True, force=False):
         """nm_Reset : Échap + R + Entrée, attente, orientation de la caméra (+ conversion).
@@ -986,7 +1006,6 @@ class Engine(threading.Thread):
         self.set_shift_lock(False)
         self.kb.release_all()
         self.close_bee_card()
-        machines.close_question(self)
         if self.hive_confirmed and not force:
             self.dlog("Already at the hive: no reset needed.")
             if convert:

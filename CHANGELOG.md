@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Stray clicks: Natrux took the game's red « ? » button (in front of a yellow hive) and the « Discard »
+  button of a sticker for the close button of a bee's window. It opened the tutorial, which hid the hive
+  and the cannon, or asked to throw a sticker away. It now checks the shape of the close button and
+  never clicks the « ? ».
+- Natrux never answers « Yes » to a question that would make you lose something (« Permanently discard… »).
+- The tutorial, the inventory and stickers are closed if they were left open.
 - Natrux uses your desktop's mouse cursor theme, even when KDE or GNOME announces an old one to X11 apps.
 - Walking back to the hive: Natrux looks for your hive on both sides. It only went left, so when the path
   ended a little too far left it walked away from your hive, then reset.

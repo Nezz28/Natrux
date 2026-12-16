@@ -77,6 +77,8 @@ def press_e(e):
 
 
 def click(e, x, y, pause=0.15):
+    if e.on_help_button(x, y):
+        return
     e.mouse_move(x, y)
     e.wait(pause)
     e.kb.click()
@@ -102,6 +104,30 @@ def close_question(e):
     return True
 
 
+LOSS = r"discard|permanent|delete|trash|robux|purchase"
+
+
+def is_loss(e, f, yes, words=LOSS):
+    """La question au milieu de l'écran fait-elle perdre quelque chose (« Permanently discard …
+    Sticker? ») ? `yes` : position du bouton. Natrux n'y répond jamais « Yes »."""
+    import re
+    from . import report
+    if f is None or not report.ocr_available():
+        return False
+    from PIL import Image
+    W = f.shape[1]
+    # le texte blanc juste au-dessus du bouton : tel quel, puis seul (en noir sur blanc)
+    crop = e.vision.sub(f, W // 2 - 205, max(yes[1] - 145, 0), 410, 115)[:, :, :3].clip(0, 255).astype("uint8")
+    alone = ((crop.min(2) < 185) * 255).astype("uint8")
+    txt = report.ocr_text(Image.fromarray(crop))
+    if not re.search(words, txt, re.I):
+        txt = report.ocr_text(Image.fromarray(alone))
+    if not re.search(words, txt, re.I):
+        return False
+    e.log(f"[!] The game asks “{' '.join(txt.split())[:80]}”: answering No.")
+    return True
+
+
 def yes_prompts(e, limit=16):
     """Clique « Yes » tant que la question revient ; renvoie le nombre de clics."""
     n = 0
@@ -109,6 +135,9 @@ def yes_prompts(e, limit=16):
         e.wait(0.25)
         f, W, H, _ = geo(e)
         pos = seek(e, "general/yes", W // 2 - 250, H // 2 - 52, 500, 150, 2, f)
+        if pos and is_loss(e, f, pos):
+            close_question(e)
+            break
         if pos:
             click(e, pos[0] - 50, pos[1])
             e.wait(0.1)
@@ -183,7 +212,9 @@ def _replace(e, win, kind):
                     if txt.lower().strip(".!") == "yes":
                         yes = (x0 + wx + ww // 2, wy + wh // 2)
                         break
-            if yes is not None:
+            if yes is not None and is_loss(e, f, yes, "sticker|robux"):
+                close_question(e)
+            elif yes is not None:
                 click(e, yes[0], yes[1])
                 e.wait(0.5)
             if amulets.find_window(geo(e)[0]) is None:

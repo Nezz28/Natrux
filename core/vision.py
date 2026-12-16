@@ -531,11 +531,17 @@ def roblox_error_dialog(f):
     return int(white.sum()) >= bw * bh * 0.02
 
 
-def bee_card_close(f):
-    """Fenêtre d'infos d'une abeille (ouverte quand la macro clique sur une abeille de la ruche) :
-    position de sa croix, ou None. La croix est un carré rouge (224, 62, 52) avec un X foncé, collé à
-    gauche de la barre jaune du nom de l'abeille. On cherche, ligne par ligne, un bout de rouge de
-    la taille de ce carré suivi tout de suite d'une longue bande jaune, sur au moins 12 lignes."""
+def help_button(x, y, W, oy):
+    """(x, y) est-il sur le « ? » rouge du jeu, en haut à droite (il ouvre le tutoriel) ?"""
+    return W - 130 <= x <= W - 25 and oy + 60 <= y <= oy + 145
+
+
+def bee_card_close(f, oy=22):
+    """Fenêtre restée ouverte après un clic perdu (infos d'une abeille, tutoriel) : position de sa croix,
+    ou None. La croix est un carré rouge (224, 62, 52) avec un X, collé à gauche de la barre du titre,
+    jaune (abeille) ou bleue (tutoriel). On cherche, ligne par ligne, un bout de rouge suivi tout de
+    suite d'une longue bande de cette couleur, puis on vérifie que c'est bien un carré droit : le « ? »
+    rond devant une ruche jaune et le bouton « Discard » d'un sticker (allongé) y ressemblaient."""
     if f is None:
         return None
     a = np.asarray(f)[..., :3]
@@ -544,29 +550,51 @@ def bee_card_close(f):
     r, g, b = top[..., 0], top[..., 1], top[..., 2]
     red = (np.abs(r - 224) <= 30) & (np.abs(g - 62) <= 32) & (np.abs(b - 52) <= 32)
     yellow = (r >= 200) & (g >= 170) & (b <= 150) & (r - b >= 90)
-    hits = []
+    blue = (b >= 170) & (b - r >= 100) & (b - g >= 60)
+    hits = {0: [], 1: []}
     for y in np.nonzero(red.sum(axis=1) >= 10)[0]:
         row = red[y].astype(np.int8)
         d = np.diff(np.concatenate(([0], row, [0])))
         starts, ends = np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]
         for x0, x1 in zip(starts, ends):
-            if not 4 <= x1 - x0 <= 60:
+            if not 4 <= x1 - x0 <= 80:
                 continue
-            seg = yellow[y, x1 + 1:min(x1 + 1 + 80, W)]
-            if seg.size >= 40 and seg[:60].mean() >= 0.6:
-                hits.append((int(y), int(x0), int(x1)))
-    if len(hits) < 12:
-        return None
-    # la croix : le bord droit du rouge est le même sur toutes ces lignes (le début varie à cause du X)
+            for k, bar in enumerate((yellow, blue)):
+                seg = bar[y, x1 + 1:min(x1 + 1 + 80, W)]
+                if seg.size >= 40 and seg[:60].mean() >= 0.6:
+                    hits[k].append((int(y), int(x1)))
     from collections import Counter
-    right = Counter(h[2] // 3 for h in hits).most_common(1)[0][0]
-    rows = [h for h in hits if abs(h[2] // 3 - right) <= 1]
-    if len(rows) < 12:
-        return None
-    ys = [h[0] for h in rows]
-    x1 = int(np.median([h[2] for h in rows]))
-    side = max(ys) - min(ys) + 1
-    if not 14 <= side <= 70:
-        return None
-    return x1 - side // 2, (min(ys) + max(ys)) // 2
+    for found in hits.values():
+        if len(found) < 12:
+            continue
+        # bord droit bien vertical : le même sur presque toutes les lignes, du haut en bas
+        x1 = Counter(h[1] for h in found).most_common(1)[0][0]
+        ys = sorted(h[0] for h in found if abs(h[1] - x1) <= 2)
+        if len(ys) < 12:
+            continue
+        y0, y1 = ys[0], ys[-1] + 1
+        side = y1 - y0
+        if not 14 <= side <= 80 or len(ys) < 0.8 * side:
+            continue
+        # bord gauche vertical aussi, et à peu près aussi large que haut
+        box = red[y0:y1, max(x1 - 110, 0):x1]
+        lefts = box.shape[1] - np.array([_run_left(line) for line in box])
+        left = int(np.median(lefts))
+        if np.mean(np.abs(lefts - left) <= 2) < 0.75 or not 0.7 <= (box.shape[1] - left) / side <= 1.4:
+            continue
+        x, y = x1 - (box.shape[1] - left) // 2, (y0 + y1) // 2
+        if not help_button(x, y, W, oy):
+            return int(x), int(y)
+    return None
+
+
+def _run_left(line, gap=26):
+    """Jusqu'où va le rouge vers la gauche depuis le bord droit, en sautant les traits du X."""
+    xs = np.nonzero(line)[0][::-1]
+    last = len(line)
+    for x in xs:
+        if last - x > gap:
+            break
+        last = x
+    return len(line) - last
 
