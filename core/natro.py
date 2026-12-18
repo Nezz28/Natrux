@@ -48,7 +48,7 @@ SPRINKLER_LOCS = ["Center", "Upper Left", "Upper", "Upper Right", "Right",
                   "Lower Right", "Lower", "Lower Left", "Left"]
 SPRINKLER_TYPES = ["None", "Basic", "Silver", "Golden", "Diamond", "Supreme"]
 ROTATE_DIRS = ["None", "Left", "Right"]
-RETURN_TYPES = ["Walk", "Reset"]
+RETURN_TYPES = ["Walk", "Reset", "Whirligig"]   # Whirligig : nm WhirligigReturn de Natro (touche hotbar)
 MOVE_METHODS = ["Cannon", "Walk"]
 
 # Dimensions des champs pour placer l'arroseur (nm_setSprinkler), en ms à vitesse 18
