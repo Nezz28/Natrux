@@ -453,51 +453,6 @@ def _ofont(kind, size):
     return _OVERLAY_FONTS[key]
 
 
-def live_overlay_layer(size, phase, res, speed, hover):
-    """Calque RVBA (dessiné en 2x puis réduit, pour des bords lisses) : pastilles en haut à gauche
-    et barre du bas avec « Pop out » / « Full log », comme les widgets qu'il remplace.
-    Renvoie (calque, {bouton: rectangle})."""
-    W, H = size
-    k = 2
-    layer = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-
-    def pill(x, y, text, fnt, fill, color, min_w=0, pad=12, h=26):
-        tw = d.textlength(text, font=fnt)
-        w = max(min_w * k, tw + 2 * pad * k)
-        d.rounded_rectangle([x, y, x + w, y + h * k], radius=h * k // 2, fill=fill)
-        d.text((x + w / 2, y + h * k / 2), text, font=fnt, fill=color, anchor="mm")
-        return x + w
-
-    x = 16 * k
-    x = pill(x, 16 * k, "●  LIVE", _ofont("bold", 11 * k), BG, TEXT, min_w=70) + 6 * k
-    x = pill(x, 16 * k, res, _ofont("mono", 11 * k), BG, MUTED) + 6 * k
-    if speed:
-        pill(x, 16 * k, speed, _ofont("bold", 11 * k), HONEY, ON_HONEY)
-
-    bw, bh = round(W * 0.95), 52
-    bx0, by1 = (W - bw) // 2, H - 16
-    by0 = by1 - bh
-    d.rounded_rectangle([bx0 * k, by0 * k, (bx0 + bw) * k, by1 * k], radius=16 * k, fill=BG,
-                        outline=BORDER, width=k)
-    btns = {}
-    right = bx0 + bw - 8
-    for name, text in (("log", "Full log"), ("pop", "Pop out")):
-        x1, x0 = right, right - 80
-        y0 = by0 + (bh - 32) // 2
-        d.rounded_rectangle([x0 * k, y0 * k, x1 * k, (y0 + 32) * k], radius=16 * k,
-                            fill=BORDER_2 if hover == name else CARD_2, outline=BORDER, width=k)
-        d.text(((x0 + x1) / 2 * k, (y0 + 16) * k), text, font=_ofont("bold", 12 * k), fill=TEXT, anchor="mm")
-        btns[name] = (x0, y0, x1, y0 + 32)
-        right = x0 - 6
-    maxw = (right - (bx0 + 14) - 8) * k
-    fnt = _ofont("regular", 13 * k)
-    while phase and d.textlength(phase, font=fnt) > maxw and len(phase) > 2:
-        phase = phase[:-2] + "…"
-    d.text(((bx0 + 14) * k, (by0 + bh / 2) * k), phase, font=fnt, fill=MUTED, anchor="lm")
-    return layer.resize((W, H), Image.LANCZOS), btns
-
-
 def small_button(master, text, command, primary=False, danger=False, width=96, bg=None):
     bg = bg or CARD_2
     if primary:
@@ -1059,15 +1014,20 @@ class App:
         live = tile(0, 1, 7, LIVE_BG)
         live.configure(height=196)
         self.live_tile = live
-        self.live_placeholder = label(live, "The live game view shows here in background mode\n"
-                                            "(Settings → Background).", 13, MUTED, justify="center")
+        # Rien ne recouvre l'image : étiquettes au-dessus, barre d'état en dessous, et l'image du jeu
+        # (16:9) entre les deux, entière (jamais rognée), centrée.
+        tags = ctk.CTkFrame(live, fg_color="transparent")
+        tags.pack(side="top", fill="x", padx=14, pady=(12, 6))
+        bar = ctk.CTkFrame(live, fg_color=BG, corner_radius=16, border_width=1, border_color=BORDER)
+        bar.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
+        self.live_stage = ctk.CTkFrame(live, fg_color="transparent", corner_radius=0)
+        self.live_stage.pack(side="top", fill="both", expand=True, padx=8, pady=0)
+        self.live_placeholder = label(self.live_stage, "The live game view shows here in background mode\n"
+                                                       "(Settings → Background).", 13, MUTED, justify="center")
         self.live_placeholder.place(relx=0.5, rely=0.5, anchor="center")
-        self.live_img = tk.Label(live, bg=LIVE_BG, bd=0, highlightthickness=0)
+        self.live_img = tk.Label(self.live_stage, bg=LIVE_BG, bd=0, highlightthickness=0)
         self._live_photo = None
         self._live_on = False
-        tags = ctk.CTkFrame(live, fg_color="transparent")
-        self._live_overlays = [tags]
-        tags.place(x=16, y=16)
         ctk.CTkLabel(tags, text="●  LIVE", font=font(11, True), text_color=TEXT, fg_color=BG, corner_radius=13,
                      height=26, width=70).pack(side="left", padx=(0, 6))
         self.live_res = ctk.CTkLabel(tags, text=self._live_res_text(None),
@@ -1078,25 +1038,11 @@ class App:
         self.live_speed = ctk.CTkLabel(tags, text="", font=font(11, True), text_color=ON_HONEY,
                                        fg_color=HONEY, corner_radius=13, height=26)
         self._live_speed_text = None
-        bar = ctk.CTkFrame(live, fg_color=BG, corner_radius=16, border_width=1, border_color=BORDER)
-        self._live_overlays.append(bar)
-        bar.place(relx=0.5, rely=1, y=-16, anchor="s", relwidth=0.95)
         self.live_phase = label(bar, "Ready", 13, MUTED, anchor="w")
         self.live_phase.pack(side="left", padx=14, pady=10, fill="x", expand=True)
         small_button(bar, "Full log", lambda: self.open_settings("Log"), width=80, bg=CARD_2
                      ).pack(side="right", padx=8)
         small_button(bar, "Pop out", self.open_viewer, width=80, bg=CARD_2).pack(side="right")
-        # Quand l'image du jeu est là, ces étiquettes et la barre sont dessinées DANS l'image
-        # (Tk ne sait pas faire de transparence : sinon des rectangles noirs les entourent).
-        self._overlay_place = {tags: dict(x=16, y=16),
-                               bar: dict(relx=0.5, rely=1, y=-16, anchor="s", relwidth=0.95)}
-        self._overlay_spec = None
-        self._overlay_cache = (None, None)
-        self._live_btns = {}
-        self._live_hover = None
-        self.live_img.bind("<Button-1>", self._live_click)
-        self.live_img.bind("<Motion>", self._live_motion)
-        self.live_img.bind("<Leave>", lambda e: self._live_motion(None))
 
         # -- sac et miel par heure, l'un sur l'autre
         side = ctk.CTkFrame(rows[1], fg_color="transparent")
@@ -3388,8 +3334,6 @@ class App:
                 self._live_on = False
                 self.live_img.place_forget()
                 self.live_placeholder.place(relx=0.5, rely=0.5, anchor="center")
-                for w in self._live_overlays:
-                    w.place(**self._overlay_place[w])
         self.root.after(1000, self._preview_tick)
 
     def _preview_error(self, err):
@@ -3453,7 +3397,7 @@ class App:
 
     # ---------------- mode arrière-plan ----------------
     # ---------------- fenêtre « vue du jeu » (mode arrière-plan sans fenêtre) ----------------
-    VIEWER_FPS = (10, 20, 30, 60)
+    VIEWER_FPS = (10, 20, 30)   # 30 = cadence de la capture partagée avec la détection
 
     def open_viewer(self):
         """Fenêtre redimensionnable qui montre le jeu en direct. On ne peut pas cliquer dedans :
@@ -3514,8 +3458,7 @@ class App:
                     self._stream_size = frame.size
                     out = {}
                     if "live" in want:
-                        out["live"] = self._draw_live_overlay(
-                            self._rounded_live(ImageOps.fit(frame, want["live"], Image.BILINEAR)))
+                        out["live"] = self._rounded_live(ImageOps.contain(frame, want["live"], Image.BILINEAR))
                     if "viewer" in want:
                         out["viewer"] = ImageOps.contain(frame, want["viewer"], Image.BILINEAR)
                     if "log" in want:
@@ -3525,7 +3468,9 @@ class App:
                 except Exception as exc:  # noqa: BLE001
                     self._stream_err = f"{type(exc).__name__}: {exc}"
                     time.sleep(0.5)
-                fps = self.cfg.get("viewer_fps", 30) or 30
+                # La capture partage sa mémoire à 30 im/s (_next_frame) : au-delà,
+                # la vue ne ferait que renvoyer la même image en double.
+                fps = min(int(self.cfg.get("viewer_fps", 30) or 30), 30)
                 time.sleep(max(0.0, 1.0 / fps - (time.monotonic() - started)))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -3561,50 +3506,13 @@ class App:
         else:
             self.live_speed.pack_forget()
 
-    def _draw_live_overlay(self, img):
-        """Étiquettes (LIVE, résolution, vitesse) et barre du bas, dessinées dans l'image du jeu
-        (fil du flux). Le calque est gardé tant que rien ne change."""
-        spec = self._overlay_spec
-        if spec is None:
-            return img
-        key = (img.size, spec)
-        cached_key, layer = self._overlay_cache
-        if cached_key != key:
-            layer, btns = live_overlay_layer(img.size, *spec)
-            self._overlay_cache = (key, layer)
-            self._live_btns = btns
-        out = img.convert("RGBA")
-        out.alpha_composite(layer)
-        return out.convert("RGB")
-
-    def _live_hit(self, event):
-        if event is None:
-            return None
-        for name, (x0, y0, x1, y1) in self._live_btns.items():
-            if x0 <= event.x <= x1 and y0 <= event.y <= y1:
-                return name
-        return None
-
-    def _live_motion(self, event):
-        hit = self._live_hit(event)
-        if hit != self._live_hover:
-            self._live_hover = hit
-            self.live_img.configure(cursor="hand2" if hit else "")
-
-    def _live_click(self, event):
-        hit = self._live_hit(event)
-        if hit == "pop":
-            self.open_viewer()
-        elif hit == "log":
-            self.open_settings("Log")
-
     def _rounded_live(self, img):
         """Coins arrondis de l'image dans la tuile (masque gardé tant que la taille ne change pas)."""
         size, mask = self._live_mask
         if size != img.size:
             mask = Image.new("L", img.size, 0)
             ImageDraw.Draw(mask).rounded_rectangle([0, 0, img.size[0] - 1, img.size[1] - 1],
-                                                   radius=R_TILE - 2, fill=255)
+                                                   radius=12, fill=255)
             self._live_mask = (img.size, mask)
         out = Image.new("RGB", img.size, BG)
         out.paste(img, (0, 0), mask)
@@ -3614,7 +3522,7 @@ class App:
         want = {}
         ready = background.session().ready
         if getattr(self, "current_page", None) == "gather":
-            want["live"] = (max(self.live_tile.winfo_width() - 4, 64), max(self.live_tile.winfo_height() - 4, 36))
+            want["live"] = (max(self.live_stage.winfo_width(), 64), max(self.live_stage.winfo_height(), 36))
         elif getattr(self, "current_page", None) == "settings" and self.settings_tabs.get() == "Log":
             want["log"] = (640, 360)
         v = getattr(self, "viewer", None)
@@ -3639,18 +3547,12 @@ class App:
             if not self._live_on:
                 self.live_placeholder.place_forget()
                 self.live_img.place(relx=0.5, rely=0.5, anchor="center")
-                # au-dessus du fond dessiné de la tuile, sous les étiquettes et la barre du bas
                 self.live_img.lift()
-                for w in self._live_overlays:
-                    w.place_forget()
                 self._live_on = True
         if ready and "log" in out:
             self._show_preview(out["log"])
         self._update_live_speed()
         self._update_live_res(ready)
-        if getattr(self, "live_phase", None) is not None:
-            self._overlay_spec = (self.live_phase.cget("text"), self.live_res.cget("text"),
-                                  self._live_speed_text or "", self._live_hover)
         if viewer_open and "viewer" in out:
             img = out["viewer"]
             photo = self._viewer_photo
