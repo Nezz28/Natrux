@@ -765,11 +765,13 @@ class Engine(threading.Thread):
                     if f is not None and self.vision.cannon(f):
                         return
                     self.nm_walk(1.5, "left")
-            self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
-            self.alert(f"↩️ Cannon not found (attempt {attempt + 1}): the macro reset your character.")
+            self.log(f"Cannon not found (attempt {attempt + 1}).")
             self.debug_shot("cannon")
-            self.reset_character(convert=False)
-            ctx.nm_gotoramp()
+            if attempt < 3:
+                self.alert(f"↩️ Cannon not found (attempt {attempt + 1}); resetting before retry.")
+                self.reset_character(convert=False)
+                ctx.nm_gotoramp()
+        self.wh_status("Cannon not found after four attempts", webhook.RED, screen=True)
         raise CannonFailed()
 
     def detect_spawn(self):
