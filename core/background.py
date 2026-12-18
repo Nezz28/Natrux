@@ -214,7 +214,10 @@ class Session:
             # Sober garde ses permissions (sinon il affiche « Permission Update Required ») ;
             # on l'oriente seulement vers l'écran X11 de gamescope : socket Wayland introuvable
             # + SDL en X11.
-            sober = ["flatpak", "run", "--env=WAYLAND_DISPLAY=ruche-no-wayland",
+            # fallback-x11 seul n'est pas accordé quand Flatpak voit le socket Wayland de l'hôte :
+            # on expose uniquement l'écran X11 imbriqué, pour ce lancement (pas d'override global).
+            sober = ["flatpak", "run", "--socket=x11", "--nosocket=wayland",
+                     "--env=WAYLAND_DISPLAY=ruche-no-wayland",
                      "--env=SDL_VIDEODRIVER=x11", SOBER] + ([join_url or BSS_URL] if join_bss else [])
             # chaque morceau est protégé (shlex.quote) : un chemin avec espaces ou guillemets
             # ne peut pas casser ni détourner la commande
