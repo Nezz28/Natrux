@@ -261,6 +261,13 @@ class QuestManager:
         self._fed = {}
 
     # ------------------------------------------------------------ réglages
+    def _has_cooldown(self, giver):
+        """Black Bear et Brown Bear : 1 h entre deux quêtes (Natro : LastBlackQuest). La chaîne
+        principale (Mainline) du Black Bear n'a pas d'attente : la quête suivante est donnée aussitôt."""
+        if giver == "black":
+            return self.qcfg("black").get("mode") != "Mainline"
+        return giver == "brown"
+
     def qcfg(self, giver):
         q = self.cfg.setdefault("quests", {})
         return q.setdefault(giver, {"enabled": False, "progress": "", "last": 0, "mode": "Repeatable"})
@@ -763,7 +770,7 @@ class QuestManager:
         if prog is None:
             self.e.log(f"{name}: no quest in the quest log, going to get one.")
         if finished:
-            if giver in ("black", "brown") and time.time() - q.get("last", 0) < BLACK_COOLDOWN:
+            if self._has_cooldown(giver) and time.time() - q.get("last", 0) < BLACK_COOLDOWN:
                 mins = int((BLACK_COOLDOWN - (time.time() - q.get("last", 0))) // 60) + 1
                 self.show(giver, prog, f"Next quest in {mins} min")
                 return ("done", None)

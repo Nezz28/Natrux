@@ -1903,7 +1903,9 @@ class App:
         grid.pack(fill="x", padx=6, pady=4)
         for c in range(2):
             grid.grid_columnconfigure(c, weight=1, uniform="q")
-        tags = {"polar": ("Pollen + monsters", MUTED), "black": ("Pollen · 1 h cooldown", MUTED),
+        black_mode = self.cfg["quests"].get("black", {}).get("mode")
+        tags = {"polar": ("Pollen + monsters", MUTED),
+                "black": ("Pollen · no cooldown" if black_mode == "Mainline" else "Pollen · 1 h cooldown", MUTED),
                 "bucko": ("Blue quests", "#5aa9ff"), "riley": ("Red quests", RED),
                 "brown": ("Pollen · 1 h cooldown", MUTED)}
         self.quest_labels = {}
@@ -1918,10 +1920,14 @@ class App:
                 pic.pack(side="left", padx=(0, 10))
             label(top, Q.GIVERS[giver][0], 15, TEXT, True).pack(side="left")
             tag, color = tags[giver]
-            label(top, tag, 12, color).pack(side="left", padx=10)
+            tag_label = label(top, tag, 12, color)
+            tag_label.pack(side="left", padx=10)
             self.switch(top, st, "enabled", "").pack(side="right")
             if giver == "black":
-                self.segmented(tile, st, "mode", ["Repeatable", "Mainline"]).pack(anchor="w", padx=16, pady=(0, 4))
+                self.segmented(tile, st, "mode", ["Repeatable", "Mainline"],
+                               command=lambda st=st, tl=tag_label: tl.configure(
+                                   text="Pollen · no cooldown" if st.get("mode") == "Mainline"
+                                   else "Pollen · 1 h cooldown")).pack(anchor="w", padx=16, pady=(0, 4))
             prog = ctk.CTkLabel(tile, text="", font=font(12), text_color=MUTED, justify="left",
                                 anchor="w", height=96)
             prog.pack(fill="x", padx=16, pady=(0, 12))
