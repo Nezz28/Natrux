@@ -44,6 +44,82 @@ def field_slot_from_defaults(field, enabled):
     }
 
 
+# Réglages par défaut d'un champ, comme FieldDefault de Natro : ceux de Natro (natro/field_defaults.json),
+# plus ceux que l'utilisateur a enregistrés avec « Save as field default » (SaveFieldDefault de Natro,
+# stockés dans cfg["field_defaults"]). Les slots sont indépendants : changer le champ d'un slot y charge
+# le défaut de ce champ (nm_FieldDefaults) ; ces défauts servent aussi aux quêtes (voir quests._quest_slot).
+FIELD_SETTING_KEYS = ("pattern", "size", "width", "shiftlock", "invert_fb", "invert_lr",
+                      "gather_minutes", "bag_percent", "return_type", "sprinkler_loc", "sprinkler_dist",
+                      "rotate_dir", "rotate_times", "drift_comp")
+
+
+def field_settings(slot):
+    """Les réglages de récolte d'un slot (pas `enabled`, ni les clés d'exécution des quêtes…)."""
+    return {k: copy.deepcopy(slot[k]) for k in FIELD_SETTING_KEYS if k in slot}
+
+
+def field_default_slot(cfg, field, enabled=False):
+    """nm_FieldDefaults : réglages d'un slot qui reçoit ce champ = défaut enregistré, sinon celui de Natro."""
+    slot = field_slot_from_defaults(field, enabled)
+    saved = cfg.get("field_defaults", {}).get(field)
+    if isinstance(saved, dict):
+        slot.update({k: copy.deepcopy(v) for k, v in saved.items() if k in FIELD_SETTING_KEYS})
+    slot["field"], slot["enabled"] = field, enabled
+    return slot
+
+
+def save_field_default(cfg, index):
+    """Bouton « Save as field default » (nm_SaveFieldDefault) : les réglages de ce slot deviennent le
+    défaut de son champ."""
+    slot = cfg["field_slots"][index]
+    if slot.get("field") in FIELDS:
+        cfg.setdefault("field_defaults", {})[slot["field"]] = field_settings(slot)
+
+
+def apply_field_change(cfg, index):
+    """Le slot `index` vient de changer de champ (`field` vaut déjà le nouveau) : il reçoit le défaut de
+    ce champ (nm_FieldDefaults). Son état `enabled` est conservé."""
+    slot = cfg["field_slots"][index]
+    new = field_default_slot(cfg, slot.get("field"), slot.get("enabled", False))
+    slot.clear()
+    slot.update(new)                  # sur place : les contrôles de l'interface gardent la même référence
+    return slot
+
+
+def reset_slot_to_natro(cfg, index):
+    """Bouton « Natro defaults » : ce slot reprend les réglages d'origine de Natro pour son champ
+    (le défaut enregistré n'est pas modifié)."""
+    slot = cfg["field_slots"][index]
+    new = field_slot_from_defaults(slot.get("field", "Sunflower"), slot.get("enabled", False))
+    slot.clear()
+    slot.update(new)
+    return slot
+
+
+def _clean_field_defaults(raw):
+    """Défauts enregistrés valides : champs connus, clés connues."""
+    out = {}
+    if isinstance(raw, dict):
+        for field, saved in raw.items():
+            if field in FIELDS and isinstance(saved, dict):
+                full = field_slot_from_defaults(field, False)
+                full.update({k: v for k, v in saved.items() if k in FIELD_SETTING_KEYS})
+                out[field] = field_settings(full)
+    return out
+
+
+def _migrate_profiles(cfg):
+    """Ancien système (profil partagé par champ) : ces profils deviennent des défauts enregistrés (ceux
+    qui diffèrent de Natro), pour ne rien perdre."""
+    old = cfg.pop("field_profiles", None)
+    saved = cfg.setdefault("field_defaults", {})
+    if isinstance(old, dict):
+        for field, prof in _clean_field_defaults(old).items():
+            base = field_settings(field_slot_from_defaults(field, False))
+            if field not in saved and any(str(base.get(k)) != str(prof.get(k)) for k in prof):
+                saved[field] = prof
+
+
 def _defaults():
     from .natro import COLLECTS, BOOSTERS
     return {
@@ -52,6 +128,7 @@ def _defaults():
             field_slot_from_defaults("Dandelion", False),
             field_slot_from_defaults("Pine Tree", False),
         ],
+        "field_defaults": {},   # défauts de champ enregistrés par l'utilisateur (SaveFieldDefault de Natro)
         "collects": {cid: {"enabled": cid == "clock", "last": 0} for cid, _, _ in COLLECTS},
         "boosters": {bid: {"enabled": False, "last": 0} for bid, _, _, _ in BOOSTERS},
         "custom_collects": [],
@@ -182,6 +259,8 @@ def load():
             for i, slot in enumerate(cfg["field_slots"]):
                 cfg["field_slots"][i] = _merge(field_slot_from_defaults(slot.get("field", "Sunflower"),
                                                                         slot.get("enabled", False)), slot)
+            _migrate_profiles(cfg)               # ancien système de profils -> défauts enregistrés
+            cfg["field_defaults"] = _clean_field_defaults(cfg.get("field_defaults"))
             # anciennes valeurs françaises -> valeurs anglaises
             cfg["bag_method"] = {"calibre": "calibrated", "aucun": "off"}.get(cfg.get("bag_method"),
                                                                               cfg.get("bag_method"))
@@ -244,15 +323,25 @@ def import_data(cfg, payload, include_personal=False):
         if not isinstance(slot, dict) or slot.get("field") not in FIELDS:
             raise ValueError("a field in this file is unknown")
         new["field_slots"][i] = _merge(field_slot_from_defaults(slot["field"], slot.get("enabled", False)), slot)
+    _migrate_profiles(new)
+    new["field_defaults"] = _clean_field_defaults(new.get("field_defaults"))
     return new
 
 
+_LAST_SAVE_TEXT = None
+
+
 def save(cfg):
+    text = json.dumps(cfg, indent=2, ensure_ascii=False)
+    global _LAST_SAVE_TEXT
+    if text == _LAST_SAVE_TEXT:
+        return                     # rien n'a changé : pas de cycle disque pour rien
     os.makedirs(SETTINGS_DIR, exist_ok=True)
     tmp = CONFIG_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+        f.write(text)
     os.replace(tmp, CONFIG_FILE)
+    _LAST_SAVE_TEXT = text         # après l'écriture : un échec ne doit pas faire sauter la suivante
 
 
 # ---- Trajets enregistrés ----
