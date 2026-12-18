@@ -806,7 +806,7 @@ class App:
         except OSError as exc:
             self.log(f"Could not save settings: {exc}")
 
-    def switch(self, master, container, key, text="", command=None):
+    def switch(self, master, container, key, text="", command=None, small=False):
         """Interrupteur : rond à l'intérieur d'un rail un peu plus grand (le réglage par défaut
         de CustomTkinter fait déborder le rond du rail, ce qui avait l'air buggé)."""
         var = tk.BooleanVar(value=bool(container.get(key)))
@@ -822,12 +822,24 @@ class App:
             self.schedule_save()
             if command:
                 command()
+        # button_length=0 (auto) : un button_length explicite étire le bouton
+        # sur tout le rail (blanc intégral) ; rail large = segment coloré visible.
+        # small=True : interrupteurs secondaires (loot), plus petits que les on/off principaux.
+        # largeur = rail + texte mesuré (une largeur fixe rognait les libellés longs)
+        sw_w = 52 if small else 84
+        if text:
+            fnt = font(13 if small else 14)
+            need = sw_w + 10 + int(fnt.measure(text)) + 4
+            total = max(need, 150 if small else 220)
+        else:
+            total = 52 if small else 84
         sw = ctk.CTkSwitch(master, text=text, variable=var, onvalue=True, offvalue=False,
-                           width=100 if text else 46, switch_width=42, switch_height=24,
-                           corner_radius=12, border_width=3, button_length=0,
+                           width=total,
+                           switch_width=sw_w, switch_height=28 if small else 36,
+                           corner_radius=14 if small else 18, border_width=3, button_length=0,
                            command=changed, progress_color=HONEY, button_color=KNOB,
                            button_hover_color=KNOB_HOVER, fg_color=BORDER_2, text_color=TEXT,
-                           font=font(13))
+                           font=font(13 if small else 14))
         holder.append(sw)
         paint()
         return sw
@@ -1766,7 +1778,7 @@ class App:
             box.pack(side="left", padx=4, pady=6)
             label(box, name, 13, TEXT, True).pack(anchor="w")
             label(box, f"every {respawn // 60} min", 11).pack(anchor="w")
-            self.switch(tile, st, "loot", "Loot").pack(side="right", padx=10)
+            self.switch(tile, st, "loot", "Loot", small=True).pack(side="right", padx=10)
         row = ctk.CTkFrame(card.body, fg_color="transparent")
         row.pack(fill="x", pady=(10, 0))
         label(row, "Monster respawn bonus (%)", 12).pack(side="left")
@@ -2097,7 +2109,7 @@ class App:
             small_button(r, "‹", lambda n=i: self._planter_cycle_step(n, -1), width=28).pack(side="right")
             self.planter_cycle_labels.append(lab)
         ctk.CTkFrame(inner, fg_color=BORDER, height=1).pack(fill="x", pady=10)
-        self.switch(inner, pc, "loot", "Gather planter loot").pack(anchor="w")
+        self.switch(inner, pc, "loot", "Gather planter loot", small=True).pack(anchor="w")
         ctk.CTkFrame(inner, fg_color=BORDER, height=1).pack(fill="x", pady=10)
         hr = ctk.CTkFrame(inner, fg_color="transparent")
         hr.pack(fill="x")
@@ -2263,7 +2275,7 @@ class App:
         label(self.plus_interval_row, "hours", 12, TEXT).pack(side="left")
         self.plus_harvest_help = label(ht, "", 11, justify="left", wraplength=330)
         self.plus_harvest_help.pack(anchor="w", pady=(6, 0))
-        self.switch(ht, pc, "loot", "Gather planter loot").pack(anchor="w", pady=(10, 0))
+        self.switch(ht, pc, "loot", "Gather planter loot", small=True).pack(anchor="w", pady=(10, 0))
         now = tile(1, "Planted now", row=1, colspan=2)
         self._planted_now(now)
         self._plus_refresh_controls()
@@ -3173,7 +3185,7 @@ class App:
         wrap = ctk.CTkFrame(page, fg_color="transparent")
         wrap.pack(fill="both", expand=True)
         side = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER,
-                            width=210)
+                            width=250)
         side.pack(side="left", fill="y", padx=(12, 6), pady=6)
         side.pack_propagate(False)
         body = ctk.CTkFrame(wrap, fg_color="transparent")
