@@ -600,7 +600,6 @@ class QuestManager:
         if not field:
             return None
         slot = self._quest_slot(field)
-        slot["gather_minutes"] = int(self.cfg.get("quest_gather_mins", 5))
         slot["return_type"] = self.cfg.get("quest_return", "Walk")
         slot["quest"] = True
         slot["quest_keys"] = keys
@@ -616,10 +615,11 @@ class QuestManager:
         Natro pour Clover, Stump et Cactus) est remplacé par un motif qui bouge."""
         mine = next((s for s in self.cfg.get("field_slots", []) if s.get("field") == field), None)
         if mine:
-            slot = dict(mine)
+            slot = dict(mine)                  # Natro : FieldUntilMins:=FieldUntilMins1 (durée du slot)
             slot["enabled"] = True
         else:
-            slot = C.field_slot_from_defaults(field, True)
+            slot = C.field_default_slot(self.cfg, field, True)          # FieldDefault (Natro + enregistrés)
+            slot["gather_minutes"] = int(self.cfg.get("quest_gather_mins", 5))   # QuestGatherMins
         if slot.get("pattern") == "Stationary":
             # surtout pas un motif de coin (CornerXSnake…) : sans mur pour l'arrêter, il décale le
             # perso de ~9 tuiles à chaque passage. CenterSweep revient pile à son point de départ.
