@@ -119,7 +119,7 @@ def _defaults():
         "bag": {"p1": None, "p2": None, "empty_ref": None, "threshold": 60, "points": 40},
         "webhook_url": "",
         "auto_rejoin": True,            # rejoindre le serveur privé après une déconnexion / un crash
-        "hotkeys_focus_only": True,     # F1 / F2 / F3 seulement quand Natrux a le focus
+        "hotkeys_focus_only": False,    # F1 / F2 / F3 actifs partout, comme Natro (AutoHotkey)
         "update_check": True,
     "beesmas_mode": "Auto",             # Auto (comme Natro) / On / Off
     "webhook_events": True,             # Discord : récolte, trajets, conversions…

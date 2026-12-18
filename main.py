@@ -3832,6 +3832,8 @@ class App:
 
     def start(self, wait_for_game=False):
         e = self.engine
+        if e is not None and e.is_alive() and getattr(e, "_stop_ev", None) is not None and e._stop_ev.is_set():
+            e.join(timeout=2.0)                  # arrêt tout juste demandé : on laisse l'ancien thread finir
         if (not wait_for_game and e is not None and e.is_alive()
                 and str(getattr(e, "phase", "")).startswith("Waiting for Roblox")):
             e.skip_wait = True                   # déjà dans le jeu : F1 / Start = on y va
@@ -3982,7 +3984,7 @@ class App:
     def on_hotkey(self, name):
         hk = self.cfg["hotkeys"]
         # F1 / F2 / F3 seulement (F8 et F9 servent justement pendant qu'on est dans Roblox)
-        if (name in (hk["start"], hk["pause"], hk["stop"]) and self.cfg.get("hotkeys_focus_only", True)
+        if (name in (hk["start"], hk["pause"], hk["stop"]) and self.cfg.get("hotkeys_focus_only", False)
                 and not self.natrux_focused()):
             now = time.time()
             if now - getattr(self, "_hk_note", 0) > 10:
