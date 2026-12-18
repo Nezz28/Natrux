@@ -1,6 +1,7 @@
 """Moteur de Natrux : reprise fidèle de la boucle de Natro Macro
 (reset → trajet → arroseur → motif → retour → conversion, collectes, boosters).
 """
+import collections
 import math
 import re
 import threading
@@ -58,6 +59,13 @@ class Engine(threading.Thread):
         self.bag = None
         self.meter = BagMeter(cfg["bag"])
         self.hotbar_last = {}
+        self.you_died = False                 # Natro : youDied (nm_deathCheck)
+        self.reset_time = 0.0                 # Natro : resetTime
+        self._last_death = 0.0
+        self._gathering = False
+        self._bag_prev = None
+        self._recent_frames = collections.deque(maxlen=4)   # dernières images, pour les preuves (voir _death_check)
+        self._bag_empty_at = 0.0
         self.cycles = 0
         self.phase = ""
         self._cat, self._cat_t, self.spent = "other", 0.0, {}    # où passe le temps (voir cycle_summary)
@@ -902,6 +910,8 @@ class Engine(threading.Thread):
         """Échap, R, Entrée, puis attente du respawn. Sous Sober le menu s'ouvre avec une
         animation : on laisse plus de temps entre les touches, et si le menu est resté
         ouvert (touches perdues), on le ferme et on recommence."""
+        self.reset_time = time.time()          # Natro : resetTime (nm_deathCheck ignore les 20 s suivantes)
+        self.you_died = False
         kd = (250 + self.cfg["key_delay"]) / 1000
         for attempt in range(3):
             self._close_reset_popup()
@@ -1205,6 +1215,7 @@ class Engine(threading.Thread):
                         elif self.meter.ready():
                             from PIL import Image
                             pct = self.meter.percent(Image.fromarray(f.astype("uint8")))
+                self._death_check(f, pct)
                 if pct is not None:
                     last = getattr(self, "_bag_logged", None)
                     if last is None or abs(pct - last) >= 10:
@@ -1260,6 +1271,43 @@ class Engine(threading.Thread):
                     Engine.last_hourly = key             # un seul par heure, même après une reconnexion
                     threading.Thread(target=self.send_hourly_report, daemon=True).start()
             self._stop_ev.wait(interval)
+
+    def _death_check(self, f, pct):
+        """nm_deathCheck de Natro (submacros/background.ahk) : « died! » dans la moitié basse droite de
+        l'écran, plus de 20 s après le dernier reset, au plus une détection toutes les 10 s. Natro le
+        fait une fois par tour de sa boucle d'arrière-plan (sleep 1000) : ici, une fois par tour de
+        _bag_monitor (bag_check_interval_s = 1 s par défaut). Rien d'autre ne compte comme une mort :
+        en fin de partie plusieurs objets vident le sac sans mort (conversion instantanée…).
+
+        Diagnostic seulement (aucune décision) : si le sac tombe à ~0 % pendant une récolte sans que le
+        message ait été vu, on garde les dernières images (settings/debug_bagempty_*.png) pour voir si
+        le message était à l'écran (modèle à refaire) ou si ce n'était pas une mort."""
+        now = time.time()
+        if f is not None and now - self.reset_time > 20 and now - self._last_death > 10:
+            H, W = f.shape[:2]
+            try:
+                if find(self.vision.sub(f, W // 2, H // 2, W - W // 2, H - H // 2),
+                        template("natro/files/died"), 50) is not None:
+                    self._last_death = now
+                    self.you_died = True
+                    self.log("You died (\"died!\" message seen).")
+            except Exception:  # noqa: BLE001
+                pass
+        if f is not None:
+            self._recent_frames.append(f)
+        prev, self._bag_prev = self._bag_prev, pct
+        if (self._gathering and pct is not None and prev is not None and prev >= 15 and pct <= 3
+                and now - self.reset_time > 20 and now - self._bag_empty_at > 30 and not self.you_died):
+            self._bag_empty_at = now
+            self.log(f"Bag emptied while gathering ({prev} % → {pct} %), no death banner seen: not treated "
+                     "as a death (frames: settings/debug_bagempty_*.png).")
+            try:
+                from PIL import Image
+                for i, fr in enumerate(self._recent_frames):
+                    Image.fromarray(fr.clip(0, 255).astype("uint8")).save(
+                        C.os.path.join(C.SETTINGS_DIR, f"debug_bagempty_{i}.png"))
+            except Exception:  # noqa: BLE001
+                pass
 
     def bag_percent(self):
         if self.bag and time.time() - self.bag[1] < 10:
@@ -1348,6 +1396,10 @@ class Engine(threading.Thread):
                 quest_t[0] = self.clock
                 if self.quests.watch_done(slot):
                     return "Quest objective complete"
+            if self.you_died:                     # Natro : youDied -> « You Died! »
+                return "You Died!"
+            if self.night.pending:                # nm_NightInterrupt de Natro : la nuit passe avant la récolte
+                return "Night started"
             if self.bosses.mondo_due():
                 return "Mondo Chick is out"
             pct = self.bag_percent()
@@ -1356,6 +1408,8 @@ class Engine(threading.Thread):
             return None
 
         reason = "Time's up"
+        self._gathering = True
+        self._bag_prev = None
         no_interrupt = False
         try:
             with open(natro.pattern_path(slot["pattern"]), encoding="utf-8-sig", errors="replace") as fh:
@@ -1447,6 +1501,7 @@ class Engine(threading.Thread):
         self.kb.release_all()
         if watch:
             self.quests.watch_stop()
+        self._gathering = False
         self.log(f"Gathering finished ({reason}).")
         spent = self.clock - getattr(self, "_gather_t0", self.clock)
         self.stats.field_time[field] = self.stats.field_time.get(field, 0) + spent
@@ -1456,10 +1511,16 @@ class Engine(threading.Thread):
                        f"Return: {slot.get('return_type', 'Walk')}", webhook.GREEN)
         self.record_start("walkback", 120)         # fin du motif + retour à la ruche
         self.set_shift_lock(False)
-        if rot_dir != "None":
+        # nm_gather de Natro : bypass si le gather est interrompu par la nuit, une déconnexion,
+        # une mort ou un miel inactif. Pas de retour à pied (le personnage est au milieu du
+        # motif, le trajet partirait d'un mauvais endroit) : on reset.
+        bypass = any(k in str(reason).lower() for k in ("night", "disconnect", "died", "inactive honey"))
+        if bypass:
+            self.log(f"Gather interrupted ({reason}): skipping the walk back, resetting (like Natro).")
+        elif rot_dir != "None":
             self.send_keys(f"{{{self.k('rot_right' if rot_dir == 'Left' else 'rot_left')} {rot_n}}}")
         self.convert_gather_flag = True
-        if slot.get("return_type", "Walk") == "Walk":
+        if not bypass and slot.get("return_type", "Walk") == "Walk":
             # le trajet de retour de Natro part du champ : si le motif nous a fait dériver
             # (ou sortir du champ), on revient d'abord sur l'arroseur
             if self.cfg.get("sprinkler_type") == "Supreme" and self.vision.available():
