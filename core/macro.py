@@ -1939,6 +1939,12 @@ class Engine(threading.Thread):
             threading.Thread(target=self._bag_monitor, daemon=True).start()
         self.wh_status("Macro: Started", webhook.GREEN)
         while True:
+            # relus à chaque cycle : les réglages Gather modifiés dans l'UI
+            # (champ, activation, presets) prennent effet au cycle suivant
+            slots = [s for s in self.cfg["field_slots"] if s.get("enabled")]
+            if not slots:                           # tout désactivé en cours de route : même arrêt qu'au départ
+                self.log("No field enabled.")
+                return
             for slot in slots:
                 if self.vision.available():
                     # fenêtre d'amulette restée ouverte (reconnexion…) : le réglage de cette
