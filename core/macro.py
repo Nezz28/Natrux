@@ -1468,7 +1468,8 @@ class Engine(threading.Thread):
                 if not found and path:
                     self.log("(the walk back is recorded: settings/debug_walkback.gif)")
                 return
-        self.record_stop(keep=False)
+        # un retour à pied abandonné (portail bleu non vérifié) garde son enregistrement
+        self.record_stop(keep=slot.get("return_type", "Walk") == "Walk")
         self.reset_character(convert=True)
 
     def remember_sprinklers(self):
