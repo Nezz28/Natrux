@@ -3982,7 +3982,7 @@ class App:
     def on_hotkey(self, name):
         hk = self.cfg["hotkeys"]
         # F1 / F2 / F3 seulement (F8 et F9 servent justement pendant qu'on est dans Roblox)
-        if (name in (hk["start"], hk["pause"], hk["stop"]) and self.cfg.get("hotkeys_focus_only", True)
+        if (name in (hk["start"], hk["pause"], hk["stop"]) and self.cfg.get("hotkeys_focus_only", False)
                 and not self.natrux_focused()):
             now = time.time()
             if now - getattr(self, "_hk_note", 0) > 10:
