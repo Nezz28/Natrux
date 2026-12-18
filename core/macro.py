@@ -1013,6 +1013,22 @@ class Engine(threading.Thread):
         return False
 
     # =============================================================== reset
+    def _guard_stray_window(self):
+        """Entre deux passages : si un clic perdu a ouvert une fenêtre (tutoriel, infos d'une abeille),
+        elle bloque la marche et le clic automatique continue dessus ; on la ferme. Sinon on remet la
+        souris à sa place habituelle (350, offsetY+100, comme Natro) : le clic automatique clique là
+        où elle est, et ne doit jamais rester sur le « ? »."""
+        if not self.vision.available():
+            return
+        f = self.frame()
+        if f is None:
+            return
+        oy = self.vision.oy(f)
+        if vision_mod.bee_card_close(f, oy) is not None:
+            self.close_bee_card()
+        else:
+            self.mouse_move(350, oy + 100)
+
     def close_bee_card(self):
         """Ferme ce qu'un clic perdu a pu ouvrir : question Yes / No, infos d'une abeille, tutoriel,
         inventaire ou stickers."""
@@ -1476,6 +1492,7 @@ class Engine(threading.Thread):
                         self.gather_check = None
                         self.stop_autoclick()
                         self.kb.up(BTN_LEFT)
+                    self._guard_stray_window()             # tutoriel ouvert par un clic perdu, souris au repos
                     # entre deux passages (souris libre) : on regarde la quête, quitte à faire
                     # défiler le journal s'il a bougé
                     if watch and self.quests.watch_done(slot, scroll=True):
@@ -1754,6 +1771,9 @@ class Engine(threading.Thread):
                 self.nm_walk(9.2 * slot - 4, "left")
             self.convert(blind=True)
             return True
+        # Une fenêtre ouverte par un clic perdu (tutoriel, infos d'abeille) bloque toute marche :
+        # le balayage ne verrait jamais la ruche. On la ferme d'abord (rien à faire sinon).
+        self.close_bee_card()
         confirmed = False
         f = self.frame()
         if f is not None and self.vision.confirm_at_hive(f):
