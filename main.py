@@ -369,6 +369,26 @@ class Card(ctk.CTkFrame):
             self.body.pack(fill="x", padx=20, pady=(12, 20))
 
 
+class _SlotProxy:
+    """Le slot sélectionné de la page Gather. Les contrôles de la tuile de réglages lui sont liés une fois
+    pour toutes ; changer de slot ne fait que rafraîchir leurs valeurs, au lieu de tout reconstruire."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def _d(self):
+        return self._app.cfg["field_slots"][self._app.sel_slot]
+
+    def __getitem__(self, k):
+        return self._d()[k]
+
+    def __setitem__(self, k, v):
+        self._d()[k] = v
+
+    def get(self, k, default=None):
+        return self._d().get(k, default)
+
+
 class Stepper(ctk.CTkFrame):
     """Champ numérique « − valeur + » relié à container[key]."""
 
@@ -726,6 +746,7 @@ class App:
                            button_hover_color=KNOB_HOVER, fg_color=BORDER_2, text_color=TEXT,
                            font=font(13))
         holder.append(sw)
+        sw._nx_var, sw._nx_paint = var, paint          # pour rafraîchir la valeur sans reconstruire
         paint()
         return sw
 
@@ -1157,11 +1178,32 @@ class App:
     def _render_gather(self):
         """(Re)dessine la tuile des champs et celle des réglages du champ choisi."""
         self.badges = {k: v for k, v in self.badges.items() if k[0] != "slot"}
-        self._render_fields()
+        self._build_fields()
         self._render_slot()
         self.refresh_paths()
 
     def _render_fields(self):
+        """Liste des champs : rafraîchie sur place si elle existe déjà, construite sinon."""
+        if getattr(self, "_field_rows", None) and all(r["row"].winfo_exists() for r in self._field_rows):
+            self._refresh_field_rows()
+        else:
+            self._build_fields()
+
+    def _refresh_field_rows(self):
+        for i, (slot, r) in enumerate(zip(self.cfg["field_slots"], self._field_rows)):
+            sel = i == self.sel_slot
+            on = slot.get("enabled")
+            r["row"].configure(fg_color=CARD_2 if sel else CARD)
+            if r["field"] != slot["field"]:
+                r["field"] = slot["field"]
+                r["thumb"].configure(image=ctk.CTkImage(field_icon(slot["field"], 96), size=(34, 34)))
+            r["n1"].configure(text=slot["field"], text_color=TEXT if on else MUTED)
+            r["n2"].configure(text=f"{slot['pattern']} · {slot['size']} · {slot['gather_minutes']} min"
+                              if on else "Off")
+            r["sw"]._nx_var.set(bool(on))
+            r["sw"]._nx_paint()
+
+    def _build_fields(self):
         t = self.fields_tile
         for w in t.winfo_children():
             w.destroy()
@@ -1172,6 +1214,7 @@ class App:
         self.option(top, preset, "v", ["Blue hive", "Red hive", "White hive"], 112,
                     command=lambda: self.gather_preset(preset["v"].split()[0])).pack(side="right")
         label(top, "In order, then loop.", 12).pack(side="left", padx=(12, 0), pady=(10, 0))
+        self._field_rows = []
         for i, slot in enumerate(self.cfg["field_slots"]):
             sel = i == self.sel_slot
             row = ctk.CTkFrame(t, fg_color=CARD_2 if sel else CARD, corner_radius=16)
@@ -1186,15 +1229,29 @@ class App:
             n2 = label(names, f"{slot['pattern']} · {slot['size']} · {slot['gather_minutes']} min" if on else "Off",
                        11, MUTED, anchor="w")
             n2.pack(anchor="w")
-            self.switch(row, slot, "enabled", "", command=lambda: self.root.after(10, self._render_fields)
-                        ).pack(side="right", padx=(0, 6))
+            sw = self.switch(row, slot, "enabled", "", command=lambda: self.root.after(10, self._render_fields))
+            sw.pack(side="right", padx=(0, 6))
+            self._field_rows.append(dict(row=row, thumb=thumb, n1=n1, n2=n2, sw=sw, field=slot["field"]))
             for w in (row, thumb, names, n1, n2):
                 w.bind("<Button-1>", lambda e, i=i: self._select_slot(i))
                 w.configure(cursor="hand2")
 
     def _select_slot(self, i):
-        if i != self.sel_slot:
-            self.sel_slot = i
+        if i == self.sel_slot:
+            return
+        self.sel_slot = i
+        menu = getattr(self, "_slot_menu", None)
+        if getattr(self, "_slot_ctrls", None) and menu is not None and menu.winfo_exists():
+            self._slot_head.configure(text=f"Field {i + 1}")
+            menu.set(self.cfg["field_slots"][i]["field"])
+            for lst in self.badges.values():              # le badge de trajet suit le slot affiché
+                if self._slot_badge in lst:
+                    lst.remove(self._slot_badge)
+            self.badges.setdefault(("slot", i), []).append(self._slot_badge)
+            self._slot_refresh_values()
+            self._refresh_field_rows()
+            self.refresh_paths()
+        else:
             self._render_gather()
 
     def _render_slot(self):
@@ -1202,22 +1259,35 @@ class App:
         for w in t.winfo_children():
             w.destroy()
         i = self.sel_slot
-        slot = self.cfg["field_slots"][i]
+        if getattr(self, "_slot_proxy", None) is None:
+            self._slot_proxy = _SlotProxy(self)
+        slot = self._slot_proxy
         head = ctk.CTkFrame(t, fg_color="transparent")
         head.pack(fill="x", padx=20, pady=(12, 4))
-        label(head, f"Field {i + 1}", 13).pack(side="left", padx=(0, 10))
-        menu = self.option(head, slot, "field", C.FIELDS, 150, command=lambda i=i: self._field_changed(i))
+        self._slot_head = label(head, f"Field {i + 1}", 13)
+        self._slot_head.pack(side="left", padx=(0, 10))
+        menu = self.option(head, slot, "field", C.FIELDS, 150,
+                           command=lambda: self._field_changed(self.sel_slot))
         menu.pack(side="left")
+        self._slot_menu = menu
         self._field_menu_icons(menu)
-        self.add_badge(head, ("slot", i)).pack(side="left", padx=8)
-        small_button(head, "Natro defaults", lambda i=i: self._field_changed(i), width=110,
-                     bg=CARD).pack(side="right")
+        self._slot_badge = self.add_badge(head, ("slot", i))
+        self._slot_badge.pack(side="left", padx=8)
         small_button(head, "Import pattern…", lambda: self.import_patterns(self.sel_slot), width=124,
-                     bg=CARD).pack(side="right", padx=(0, 8))
+                     bg=CARD).pack(side="right")
 
         body = ctk.CTkFrame(t, fg_color="transparent")
         body.pack(fill="x", padx=20, pady=(4, 8))
         body.grid_columnconfigure((0, 1, 2), weight=1, uniform="s")
+        # boutons de défauts, empilés à droite (comme les trois boutons de Natro : restaurer, enregistrer)
+        btns = ctk.CTkFrame(body, fg_color="transparent")
+        btns.grid(row=0, column=3, rowspan=3, sticky="ne", padx=(8, 0))
+        small_button(btns, "Restore Natro Defaults", lambda: self._field_reset(self.sel_slot), width=176,
+                     bg=CARD).pack(pady=(0, 6))
+        small_button(btns, "Restore from Defaults", lambda: self._field_restore_default(self.sel_slot), width=176,
+                     bg=CARD).pack(pady=(0, 6))
+        small_button(btns, "Save Field Defaults", lambda: self._field_save_default(self.sel_slot), width=176,
+                     bg=CARD).pack()
         refresh = lambda: self.root.after(10, self._render_fields)  # noqa: E731
         cells = [
             ("Pattern", lambda m: self.option(m, slot, "pattern", natro.PATTERNS, 170, command=refresh)),
@@ -1233,18 +1303,25 @@ class App:
             ("Camera", lambda m: self.segmented(m, slot, "rotate_dir", natro.ROTATE_DIRS)),
             ("Turns", lambda m: self.stepper(m, slot, "rotate_times", 1, 4)),
         ]
+        keys = ["pattern", "size", "width", "gather_minutes", "bag_percent", "return_type",
+                "sprinkler_loc", "sprinkler_dist", "rotate_dir", "rotate_times"]
+        self._slot_ctrls = []                  # (widget, clé) : valeurs rafraîchies sur place (voir _slot_refresh_values)
         for n, (title, make) in enumerate(cells):
             cell = ctk.CTkFrame(body, fg_color="transparent")
             cell.grid(row=n // 3, column=n % 3, sticky="w", padx=(0, 12), pady=(0, 6))
             label(cell, title, 12).pack(anchor="w", pady=(0, 2))
-            make(cell).pack(anchor="w")
+            w = make(cell)
+            w.pack(anchor="w")
+            self._slot_ctrls.append((w, keys[n]))
         # dernière ligne : à côté de « Turns », les 4 interrupteurs sur 2 colonnes
         toggles = ctk.CTkFrame(body, fg_color="transparent")
         toggles.grid(row=len(cells) // 3, column=1, columnspan=2, sticky="w", pady=(0, 8))
         toggles.grid_columnconfigure((0, 1), weight=1, uniform="t")
         for n, (key, text) in enumerate([("drift_comp", "Drift compensation"), ("shiftlock", "Shift lock"),
                                          ("invert_fb", "Invert fwd/back"), ("invert_lr", "Invert left/right")]):
-            self.switch(toggles, slot, key, text).grid(row=n // 2, column=n % 2, sticky="w", padx=(0, 16), pady=2)
+            sw = self.switch(toggles, slot, key, text)
+            sw.grid(row=n // 2, column=n % 2, sticky="w", padx=(0, 4), pady=2)
+            self._slot_ctrls.append((sw, key))
         self._bag_note()
 
     def _bag_note(self):
@@ -1321,12 +1398,67 @@ class App:
         except (AttributeError, tk.TclError):
             pass
 
-    def _field_changed(self, i):
-        slot = self.cfg["field_slots"][i]
-        self.cfg["field_slots"][i] = C.field_slot_from_defaults(slot["field"], slot["enabled"])
+    def _slot_refresh_values(self):
+        """Remet à jour les contrôles du slot affiché depuis ses réglages, sans rien reconstruire
+        (reconstruire la tuile à chaque changement de champ prenait plus d'une seconde)."""
+        slot = self.cfg["field_slots"][self.sel_slot]
+        for w, key in getattr(self, "_slot_ctrls", []):
+            try:
+                v = slot.get(key)
+                if isinstance(w, Stepper):
+                    w.var.set(w._fmt(v))
+                elif isinstance(w, ctk.CTkSegmentedButton):
+                    w.set(str(v))
+                    if hasattr(w, "restyle"):
+                        w.restyle()
+                elif isinstance(w, ctk.CTkOptionMenu):
+                    w.set(str(v))
+                elif hasattr(w, "_nx_var"):
+                    w._nx_var.set(bool(v))
+                    w._nx_paint()
+            except tk.TclError:
+                pass
+        self._bag_note()
+
+    def _slot_changed_in_place(self, i):
+        """Après un changement de champ / une restauration : la tuile reste, ses valeurs sont rafraîchies,
+        la liste des champs et le badge de trajet aussi."""
         self.sel_slot = i
         self.schedule_save()
-        self.root.after(10, self._render_gather)
+        if getattr(self, "_slot_ctrls", None):
+            self._slot_refresh_values()
+            self._render_fields()
+            self.refresh_paths()
+        else:
+            self.root.after(10, self._render_gather)
+
+    def _field_changed(self, i, old_field=None):
+        # nm_FieldDefaults : le slot reçoit le défaut de son nouveau champ (celui de Natro, ou celui que
+        # tu as enregistré)
+        C.apply_field_change(self.cfg, i)
+        self._slot_changed_in_place(i)
+
+    def _field_reset(self, i):
+        # bouton « Restore Natro Defaults » : ce slot reprend les réglages d'origine de Natro pour son champ
+        C.reset_slot_to_natro(self.cfg, i)
+        self._slot_changed_in_place(i)
+
+    def _field_restore_default(self, i):
+        # bouton « Restore from Defaults » (nm_FieldDefaults) : le défaut du champ (enregistré, sinon Natro)
+        C.apply_field_change(self.cfg, i)
+        self._slot_changed_in_place(i)
+
+    def _field_save_default(self, i):
+        # nm_SaveFieldDefault : confirmation, puis les réglages du slot deviennent le défaut du champ
+        field = self.cfg["field_slots"][i]["field"]
+        if not messagebox.askyesno(APP_TITLE, f"Update {field} default settings with the currently selected "
+                                              f"settings?\n\nThese become the default settings when you change "
+                                              f"a slot to {field}. They are also used when gathering {field} for "
+                                              "Quests and Planters."):
+            return
+        C.save_field_default(self.cfg, i)
+        self.schedule_save()
+        self.log(f"{field}: saved as the field default.")
 
     def gather_preset(self, color):
         """Presets Blue / Red / White : remplit les trois champs (voir core/presets.py)."""
@@ -1928,7 +2060,7 @@ class App:
         row = ctk.CTkFrame(opts.body, fg_color="transparent")
         row.pack(fill="x")
         for title, make in [
-            ("Max time per trip (min)", lambda m: self.stepper(m, self.cfg, "quest_gather_mins", 1, 60)),
+            ("Max time, fields not in Gather (min)", lambda m: self.stepper(m, self.cfg, "quest_gather_mins", 1, 60)),
             ("Return", lambda m: self.segmented(m, self.cfg, "quest_return", ["Walk", "Reset"])),
             ("Give up a field after (min)", lambda m: self.stepper(m, self.cfg, "quest_giveup_min", 0, 240, 5)),
         ]:
