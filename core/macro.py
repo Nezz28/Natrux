@@ -1748,6 +1748,22 @@ class Engine(threading.Thread):
         self.wait(0.5)
         return True
 
+    def wait_e_prompt(self, timeout=2.0):
+        """Divergence Natrux : comme press_e_if_prompt, mais attend jusqu'à `timeout` s l'invite
+        « E » après un trajet (Natro vérifie l'image une seule fois ; sous Sober elle apparaît
+        parfois un peu après l'arrivée)."""
+        if not self.vision.available():
+            return self.press_e_if_prompt()
+        for _ in range(max(int(timeout / 0.15), 1)):
+            self.check()
+            f = self.frame()
+            if f is not None and self.vision.e_button_high(f):
+                self.tap("interact", 0.1)
+                self.wait(0.5)
+                return True
+            self.wait(0.15)
+        return False
+
     def collect_list(self):
         """Dans l'ordre de nm_Collect de Natro : machines et distributeurs, Beesmas, puis le reste."""
         out = [(cid, name, cd, cid == "royaljellydis") for cid, name, cd in natro.COLLECTS]
@@ -1779,7 +1795,7 @@ class Engine(threading.Thread):
                     self.wait(0.5)
                     self.nm_walk(6, "forward")
                     self.wait(0.5)
-                if self.press_e_if_prompt():
+                if self.wait_e_prompt():          # divergence Natrux, voir wait_e_prompt
                     self.log(f"Collected: {name}.")
                     self.stats.collects += 1
                     collected = True
