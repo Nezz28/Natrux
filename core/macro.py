@@ -734,17 +734,19 @@ class Engine(threading.Thread):
 
     def goto_cannon(self, ctx):
         """nm_gotoCannon : avance jusqu'à voir le bouton du canon."""
+        jump, right, forward = (self.key(a) for a in ("jump", "right", "forward"))
         for attempt in range(4):
-            self.kb.down(self.key("jump"))
-            self.kb.down(self.key("right"))
-            self.wait(0.1)
-            self.kb.up(self.key("jump"))
-            self.nm_walk(2, "right")
-            self.nm_walk(1.5, "forward", "right")
-            self.kb.down(self.key("right"))
             success = False
-            t_end = self.clock + 10
+            self.kb.down(right)
             try:
+                self.kb.tap(jump, 0.1)
+                self.walk_time(2)
+                self.kb.down(forward)
+                try:
+                    self.walk_time(1.5)
+                finally:
+                    self.kb.up(forward)
+                t_end = self.clock + 20
                 while self.clock < t_end:
                     f = self.frame()
                     if f is not None and self.vision.cannon(f):
@@ -752,7 +754,7 @@ class Engine(threading.Thread):
                         break
                     self.wait(0.01)
             finally:
-                self.kb.up(self.key("right"))
+                self.kb.up(right)
             if success:
                 for i in range(1, 11):
                     if i == 10:
@@ -763,11 +765,13 @@ class Engine(threading.Thread):
                     if f is not None and self.vision.cannon(f):
                         return
                     self.nm_walk(1.5, "left")
-            self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
-            self.alert(f"↩️ Cannon not found (attempt {attempt + 1}): the macro reset your character.")
+            self.log(f"Cannon not found (attempt {attempt + 1}).")
             self.debug_shot("cannon")
-            self.reset_character(convert=False)
-            ctx.nm_gotoramp()
+            if attempt < 3:
+                self.alert(f"↩️ Cannon not found (attempt {attempt + 1}); resetting before retry.")
+                self.reset_character(convert=False)
+                ctx.nm_gotoramp()
+        self.wh_status("Cannon not found after four attempts", webhook.RED, screen=True)
         raise CannonFailed()
 
     def detect_spawn(self):
