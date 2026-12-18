@@ -2438,6 +2438,19 @@ class App:
             label(bottom, "Every", 12).pack(side="left", padx=(0, 8))
             self.stepper(bottom, item, "interval_s", 5, 36000, 5, int, 60, bg=BG).pack(side="left")
             label(bottom, "s", 12).pack(side="left", padx=6)
+        row = ctk.CTkFrame(card.body, fg_color="transparent")
+        row.grid(row=len(self.cfg["hotbar"]) // 3 + 1, column=0, columnspan=3, sticky="w", padx=14, pady=(2, 12))
+        label(row, "Whirligig return: hotbar slot", 12).pack(side="left", padx=(0, 10))
+        self.cfg.setdefault("whirligig_slot", 0)
+        self.segmented(row, self.cfg, "whirligig_slot", [0, 2, 3, 4, 5, 6, 7],
+                       cast=int, labels={0: "Off"}).pack(side="left")
+        label(row, "Only if bag ≥ (%)", 12).pack(side="left", padx=(18, 6))
+        self.cfg.setdefault("whirligig_min_bag", 0)
+        self.stepper(row, self.cfg, "whirligig_min_bag", 0, 100, 5, int, 56, bg=BG).pack(side="left")
+        label(card.body, "0 = always (Natro). Put a Whirligig in that slot; fields set to Return: Whirligig "
+                         "(Gather) teleport instead of walking back.", 11, anchor="w", justify="left",
+              wraplength=760).grid(row=len(self.cfg["hotbar"]) // 3 + 2, column=0, columnspan=3, sticky="w",
+                                   padx=14, pady=(0, 12))
 
     # ---------------- page Trajets ----------------
     def _page_paths(self, page):
