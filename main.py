@@ -878,7 +878,7 @@ class App:
         ctk.set_appearance_mode(APPEARANCE)
         self.root.title(f"{APP_TITLE} v{APP_VERSION}")
         self.root.geometry("1180x760")
-        self.root.minsize(1140, 680)
+        self.root.minsize(720, 540)   # petit mode : les onglets passent sous la barre (voir _relayout_nav)
         self.root.configure(fg_color=BG)
         try:
             self._icon_photo = ImageTk.PhotoImage(app_icon().resize((128, 128), Image.LANCZOS))
@@ -894,13 +894,15 @@ class App:
         top = ctk.CTkFrame(self.root, fg_color="transparent")
         top.pack(fill="x", padx=16, pady=(12 if FESTIVE else 16, 0))
         brand = ctk.CTkFrame(top, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
-        brand.pack(side="left")
+        brand.grid(row=0, column=0, sticky="w")
+        self._brand = brand
         self._logo_img = ctk.CTkImage(round_image(app_icon(), 64), size=(32, 32))
         ctk.CTkLabel(brand, image=self._logo_img, text="").pack(side="left", padx=(10, 8), pady=6)
         label(brand, "Natrux", 15, TEXT, True).pack(side="left", padx=(0, 16))
 
         right = ctk.CTkFrame(top, fg_color="transparent")
-        right.pack(side="right")
+        right.grid(row=0, column=2, sticky="e")
+        self._right = right
         pill = ctk.CTkFrame(right, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
         pill.pack(side="left", padx=(0, 8))
         self._state_pill = pill
@@ -921,7 +923,8 @@ class App:
         self._shown_running = False
 
         nav = ctk.CTkFrame(top, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
-        nav.pack(side="left", expand=True)
+        top.grid_columnconfigure(1, weight=1)
+        nav.grid(row=0, column=1, sticky="ew", padx=(12, 12))
         self._nav_last = {}                            # onglet -> dernière page ouverte
         for i, (title, keys) in enumerate(self.NAV):
             b = ctk.CTkButton(nav, text=title, width=20, height=34, corner_radius=17, font=font(13, True),
@@ -930,6 +933,10 @@ class App:
             # assez loin du bord arrondi : sinon les coins carrés du bouton dépassent (thèmes clairs)
             b.pack(side="left", padx=(9 if i == 0 else 0, 9 if i == len(self.NAV) - 1 else 0), pady=5)
             self.nav_buttons[title] = b
+        self._top = top
+        self._nav = nav
+        self._navrow = None
+        self._nav_wide = True
 
         if FESTIVE:                                    # thème Beesmas : guirlande sous la barre
             lights = tk.Canvas(self.root, height=16, bg=BG, highlightthickness=0, bd=0)
@@ -939,6 +946,7 @@ class App:
         # ---- zone principale ----
         main = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
         main.pack(fill="both", expand=True)
+        self._main_frame = main
         self.title_row = ctk.CTkFrame(main, fg_color="transparent")
         self.title_row.pack(fill="x", padx=32, pady=(22, 2))
         self.page_icon = ctk.CTkLabel(self.title_row, text="")       # image du jeu, si tu en as
@@ -950,21 +958,31 @@ class App:
         self.page_sub = label(titles, "", 14)
         self.page_sub.pack(anchor="w")
         self._titles_box = titles
-        # sous-onglets des pages regroupées (Collect : Collect/Kill · Beesmas…)
-        self._subnavs, self._sub_buttons = {}, {}
+        # sous-pages regroupées (Boost/Planters, Collect/Beesmas) : les gros titres
+        # cliquables (icône + nom) dans la barre de titre font office de bascule —
+        # l'ancien petit interrupteur en haut à droite a disparu.
+        self._bigtabs = {}
         names = {key: title for key, title, _ in self.PAGES}
         for title, keys in self.NAV:
             if len(keys) < 2:
                 continue
-            box = ctk.CTkFrame(self.title_row, fg_color=CARD, corner_radius=22, border_width=1,
-                               border_color=BORDER)
-            for i, key in enumerate(keys):
-                b = ctk.CTkButton(box, text=names[key], width=20, height=34, corner_radius=17,
-                                  font=font(13, True), fg_color="transparent", hover_color=CARD_2,
-                                  text_color=MUTED, command=lambda k=key: self.show_page(k))
-                b.pack(side="left", padx=(9 if i == 0 else 0, 9 if i == len(keys) - 1 else 0), pady=5)
-                self._sub_buttons[key] = b
-            self._subnavs[title] = box
+            row = ctk.CTkFrame(titles, fg_color="transparent")
+            tabs = {}
+            for k in keys:
+                cell = ctk.CTkFrame(row, fg_color="transparent")
+                cell.pack(side="left", padx=(0, 22))
+                ic = ctk.CTkLabel(cell, text="")
+                ic.pack(side="left", padx=(0, 8))
+                img = game_icon(f"page:{k}", 128)
+                if img is not None:
+                    ic.configure(image=ctk.CTkImage(img, size=(40, 40)))
+                lb = label(cell, names[k], 34, TEXT, True)
+                lb.pack(side="left")
+                for w in (cell, ic, lb):
+                    w.bind("<Button-1>", lambda e, kk=k: self.show_page(kk))
+                    w.configure(cursor="hand2")
+                tabs[k] = (ic, lb)
+            self._bigtabs[title] = (row, tabs)
 
         # ---- pages ----
         self.content = ctk.CTkFrame(main, fg_color="transparent")
@@ -992,6 +1010,7 @@ class App:
             self.pages[key] = frame
         self.current_page = None
         self._wheel_acc = 0.0
+        self._wheel_last = None      # (instant, sens, type) : dédoublonne Button-4/5 ↔ MouseWheel
         # Molette : CustomTkinter n'écoute que <Button-4>/<Button-5> sous Linux, alors que
         # Tk 8.7/9 (Python 3.13+ sur Fedora/Nobara) envoie <MouseWheel> : les pages ne
         # défilaient pas. On gère les deux nous-mêmes (remplace les gestionnaires de CTk).
@@ -999,12 +1018,34 @@ class App:
             self.root.bind_all(seq, self._on_wheel)
         self._last_size = None
         self.root.bind("<Configure>", self._on_root_resize, add="+")
+        self.root.after(200, lambda: self._relayout_nav(self.root.winfo_width()))
 
     def scroll_frame(self, master):
         f = ctk.CTkScrollableFrame(master, fg_color="transparent", scrollbar_button_color=CARD_2,
                                    scrollbar_button_hover_color=BORDER)
+        # Linux : CTk ne met pas yscrollincrement (0) → « 1 unité » de canvas vaut
+        # alors ~44 px et un cran de molette sautait de 60 unités = presque toute la page.
+        f._parent_canvas.configure(yscrollincrement=1)
         self.scrollables.append(f)
         return f
+
+    def _relayout_nav(self, width):
+        """Fenêtre étroite : les onglets descendent sous la barre du haut au lieu d'être
+        masqués par l'état et les boutons Start/Pause/Stop (grille dans le même parent)."""
+        if not getattr(self, "_nav", None) or not width:
+            return
+        need = (self._brand.winfo_reqwidth() + self._right.winfo_reqwidth()
+                + self._nav.winfo_reqwidth() + 48)
+        wide = width >= need
+        if wide == self._nav_wide:
+            return
+        self._nav_wide = wide
+        self._nav.grid_forget()
+        if wide:
+            self._nav.grid(row=0, column=1, sticky="ew", padx=(12, 12))
+        else:
+            self._nav.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        self._schedule_repaint()
 
     def _on_root_resize(self, event):
         if event.widget is not self.root:
@@ -1012,6 +1053,7 @@ class App:
         size = (event.width, event.height)
         if size != self._last_size:
             self._last_size = size
+            self._relayout_nav(event.width)
             self._schedule_repaint()
 
     def _schedule_repaint(self, *_):
@@ -1042,22 +1084,37 @@ class App:
         if target is None:                      # Log (zone de texte), barre latérale, en-tête…
             return
         canvas = target._parent_canvas
-        if event.num == 4:
-            steps = -1
-        elif event.num == 5:
-            steps = 1
+        if event.num in (4, 5):
+            steps = -1 if event.num == 4 else 1
+            kind = "btn"
         else:
             delta = event.delta or 0
+            if not delta:
+                return
+            kind = "wheel"
             self._wheel_acc += -delta if sys.platform == "darwin" else -delta / 120
             steps = int(self._wheel_acc)
             self._wheel_acc -= steps
-        if not steps or canvas.yview() == (0.0, 1.0):
+        if not steps:
             return
-        try:
-            inc = float(canvas.cget("yscrollincrement")) or 1.0
-        except (tk.TclError, ValueError):
-            inc = 1.0
-        canvas.yview_scroll(steps * max(1, round(60 / inc)), "units")   # ~60 px par cran
+        # Tk livre souvent les deux pour un même cran (<Button-5> physique et
+        # <MouseWheel> virtuel, delta ±120) : n'en appliquer qu'un sur deux.
+        now = time.monotonic()
+        sign = 1 if steps > 0 else -1
+        last = getattr(self, "_wheel_last", None)
+        if last and last[2] != kind and last[1] == sign and now - last[0] < 0.1:
+            return "break"
+        self._wheel_last = (now, sign, kind)
+        if canvas.yview() == (0.0, 1.0):
+            return
+        bbox = canvas.bbox("all")
+        if not bbox:
+            return
+        total = bbox[3] - bbox[1]
+        if total <= canvas.winfo_height():
+            return
+        top = canvas.yview()[0]
+        canvas.yview_moveto(max(0.0, min(1.0, top + steps * 60 / total)))   # ~60 px par cran
         return "break"
 
     def show_page(self, key):
@@ -1070,22 +1127,30 @@ class App:
         self._raise(self.pages[key])
         group = next(t for t, keys in self.NAV if key in keys)
         self._nav_last[group] = key
-        for name, b in [*self.nav_buttons.items(), *self._sub_buttons.items()]:
-            active = name in (group, key)
+        for name, b in self.nav_buttons.items():
+            active = name == group
             b.configure(hover_color=SEL_HOVER if active else CARD_2, fg_color=SEL if active else "transparent",
                         text_color=ON_SEL if active else MUTED)
-        for t, box in self._subnavs.items():
-            if t == group:
-                box.pack(side="right")
+        big = self._bigtabs.get(group)
+        for g, (row, tabs) in self._bigtabs.items():
+            if g == group:
+                row.pack(anchor="w", pady=(0, 2), before=self.page_sub)
+                self.page_title.pack_forget()
+                for k, (_ic, lb) in tabs.items():
+                    lb.configure(text_color=TEXT if k == key else MUTED)
             else:
-                box.pack_forget()
+                row.pack_forget()
+        if not big:
+            self.page_title.pack(anchor="w", before=self.page_sub)
         _, title, sub = next(p for p in self.PAGES if p[0] == key)
         self.page_title.configure(text=title)
         self.page_sub.configure(text=sub)
         if key not in self._page_icons:
             img = game_icon(f"page:{key}", 128)
             self._page_icons[key] = ctk.CTkImage(img, size=(64, 64)) if img is not None else None
-        if self._page_icons[key] is not None:
+        if big:
+            self.page_icon.pack_forget()           # les gros titres ont leurs icônes
+        elif self._page_icons[key] is not None:
             self.page_icon.configure(image=self._page_icons[key])
             self.page_icon.pack(side="left", padx=(0, 16), before=self._titles_box)
         else:
