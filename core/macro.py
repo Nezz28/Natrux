@@ -1407,6 +1407,15 @@ class Engine(threading.Thread):
                 return f"Bag at {pct} %"
             return None
 
+        def urgent_check():
+            """Pattern « ;@NoInterrupt » : Natro le laisse finir sauf pour la mort, la nuit et la
+            déconnexion (bypass), qui l'interrompent tout de suite."""
+            if self.you_died:
+                return "You Died!"
+            if self.night.pending:
+                return "Night started"
+            return None
+
         reason = "Time's up"
         self._gathering = True
         self._bag_prev = None
@@ -1454,7 +1463,7 @@ class Engine(threading.Thread):
                         self.kb.down(BTN_LEFT)
                     elif tool == "Click":
                         self.start_autoclick()
-                    self.gather_check = None if no_interrupt else check
+                    self.gather_check = urgent_check if no_interrupt else check
                     try:
                         passes += 1
                         self.run_script("pattern", slot["pattern"], extra)

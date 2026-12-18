@@ -1,3 +1,4 @@
+;@NoInterrupt
 ; Natrux pattern: sweeps the field around the sprinkler and ends exactly where it started.
 ; Made for a sprinkler in the middle of a field (quests in Clover, Stump, Cactus), far from any wall:
 ; corner patterns such as CornerXSnake need the walls to stop them and drift away without them.
