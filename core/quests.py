@@ -13,6 +13,8 @@ booster bleu / rouge, nourrir une abeille (juste ce qu'il manque), Ant Challenge
 import re
 import time
 
+import numpy as np
+
 from . import config as C
 from .vision import find, template
 
@@ -60,6 +62,34 @@ QUESTS = {
         "Leisurely Lowlands": [(1, "Collect", "Sunflower"), (2, "Collect", "Dandelion"), (3, "Collect", "Mushroom"), (4, "Collect", "Blue Flower")],
         "Triple Trek": [(1, "Collect", "Mountain Top"), (2, "Collect", "Pepper"), (3, "Collect", "Coconut")],
         "Pepper Patrol": [(1, "Collect", "Pepper")],
+        # --- chaîne principale vers le Mythic Egg (Black Bear 56-75) : ajout Natrux,
+        # absent de Natro (qui ne gère que les répétables ci-dessus). Barres dans
+        # l'ordre du journal ; « Ant » = champ des fourmis (non géré, voir plan()).
+        "Bamboo Boogie 2: Bamboo Boogaloo": [(1, "Collect", "Bamboo")],
+        "Rocky Red Mountain": [(1, "Collect", "Red"), (2, "Collect", "Mountain Top"), (3, "Collect", "Dandelion")],
+        "Can't Without Ants": [(1, "Collect", "Any"), (2, "Collect", "Ant")],
+        "The 15 Bee Zone": [(1, "Collect", "Cactus"), (2, "Collect", "Pumpkin"), (3, "Collect", "Pine Tree"), (4, "Collect", "Rose")],
+        "Bubble Trouble": [(1, "Collect", "Blue"), (2, "Collect", "Stump"), (3, "Collect", "Blue Flower")],
+        "Sweet And Sour": [(1, "Collect", "Pineapple"), (2, "Collect", "Mushroom")],
+        "Rare Red Clover": [(1, "Collect", "Red"), (2, "Collect", "Clover")],
+        "Low Tier Treck": [(1, "Collect", "Strawberry"), (2, "Collect", "Spider"), (3, "Collect", "Bamboo"), (4, "Collect", "Clover"),
+                           (5, "Collect", "Blue Flower"), (6, "Collect", "Mushroom"), (7, "Collect", "Dandelion"), (8, "Collect", "Sunflower")],
+        "Okey-Pokey": [(1, "Collect", "White"), (2, "Collect", "Rose"), (3, "Collect", "Cactus")],
+        "Pollen Fetcher 6": [(1, "Collect", "Any")],
+        "Capsaicin Collector": [(1, "Collect", "Red"), (2, "Collect", "Pepper"), (3, "Collect", "Spider"), (4, "Collect", "Dandelion")],
+        "Mountain Mix": [(1, "Collect", "Red"), (2, "Collect", "Blue"), (3, "Collect", "Mountain Top")],
+        "You Blue It": [(1, "Collect", "Blue"), (2, "Collect", "Blue Flower"), (3, "Collect", "Ant")],
+        "Variety Fetcher 2": [(1, "Collect", "Pepper"), (2, "Collect", "Pineapple"), (3, "Collect", "Strawberry"), (4, "Collect", "Pine Tree")],
+        "Getting Stumped": [(1, "Collect", "Any"), (2, "Collect", "Stump")],
+        "Weed Wacker 3": [(1, "Collect", "Pepper"), (2, "Collect", "Bamboo"), (3, "Collect", "Clover")],
+        "All-Whitey Then": [(1, "Collect", "White"), (2, "Collect", "Spider"), (3, "Collect", "Dandelion"), (4, "Collect", "Cactus")],
+        "Red Delicacy": [(1, "Collect", "Red"), (2, "Collect", "Strawberry"), (3, "Collect", "Pumpkin"), (4, "Collect", "Coconut")],
+        "Boss Battles": [(1, "Collect", "Coconut"), (2, "Collect", "Stump"), (3, "Collect", "Ant")],
+        "Myth In The Making": [(1, "Collect", "Red"), (2, "Collect", "Blue"), (3, "Collect", "Sunflower"), (4, "Collect", "Dandelion"),
+                               (5, "Collect", "Mushroom"), (6, "Collect", "Blue Flower"), (7, "Collect", "Clover"), (8, "Collect", "Strawberry"),
+                               (9, "Collect", "Spider"), (10, "Collect", "Bamboo"), (11, "Collect", "Pineapple"), (12, "Collect", "Stump"),
+                               (13, "Collect", "Cactus"), (14, "Collect", "Pumpkin"), (15, "Collect", "Pine Tree"), (16, "Collect", "Rose"),
+                               (17, "Collect", "Mountain Top"), (18, "Collect", "Pepper"), (19, "Collect", "Coconut")],
     },
     "bucko": {
         "Abilities": [(1, "Collect", "Any")],
@@ -101,14 +131,29 @@ QUESTS = {
     },
 }
 
+# Black Bear : répétables de Natro (18 premières entrées) vs chaîne principale
+# Mythic Egg (ajout Natrux, absente de Natro) — mode choisi dans l'UI (quests.black.mode)
+BLACK_REPEATABLE = None   # rempli après QUESTS ci-dessous
+BLACK_CHAIN = None
+
+
+def _black_sets():
+    global BLACK_REPEATABLE, BLACK_CHAIN
+    if BLACK_REPEATABLE is None:
+        names = list(QUESTS["black"])
+        BLACK_REPEATABLE, BLACK_CHAIN = names[:18], names[18:]
+    return BLACK_REPEATABLE, BLACK_CHAIN
+
+
 GIVERS = {
     # id : (nom affiché, images de l'en-tête dans le journal, trajet gtq)
     "polar": ("Polar Bear", ["polar_bear", "polar_bear2", "polar_bear3"], "polar"),
     "black": ("Black Bear", ["black_bear"] + [f"black_bear{i}" for i in range(2, 7)], "black"),
     "bucko": ("Bucko Bee", ["bucko", "bucko2"], "bucko"),
     "riley": ("Riley Bee", ["riley", "riley2"], "riley"),
+    "brown": ("Brown Bear", [f"brown_bear{i}" for i in range(1, 6)], "brown"),
 }
-ORDER = ["polar", "black", "bucko", "riley"]          # même ordre que nm_QuestRotate
+ORDER = ["polar", "black", "bucko", "riley", "brown"]  # nm_QuestRotate : Brown en dernier si rien d'autre
 
 BLACK_COOLDOWN = 3600                                  # Natro : 1 h entre deux quêtes du Black Bear
 
@@ -119,16 +164,29 @@ COMPLETE = [0x87D58B]                                 # barre verte « Complete!
 NEUTRAL = [0x96C3DE, 0xE5F0F7, 0x1B2A35]               # bordure, barre de titre, texte
 COLOR_TOL = 12
 
-# Monstres : temps de réapparition (nm_Bugrun) et champs où ils apparaissent
-MOBS = {
-    "Ladybugs": (330, ["Strawberry", "Mushroom", "Clover"]),
-    "RhinoBeetles": (330, ["Blue Flower", "Clover", "Bamboo", "Pineapple"]),
-    "Spider": (1830, ["Spider"]),
-    "Mantis": (1230, ["Pineapple", "Pine Tree"]),
-    "Scorpions": (1230, ["Rose"]),
-    "Werewolf": (3600, ["Pumpkin"]),
-}
-MOBS["All"] = MOBS["Ladybugs"]
+
+def parse_brown_line(text):
+    """Objectif Brown Bear lu en OCR -> (action, cible) ou None.
+
+    Les quêtes Brown sont générées (champs/couleurs aléatoires, montants
+    variables) : comme nm_BrownQuestProg de Natro, on lit les barres une à
+    une plutôt que de chercher un nom de quête dans une table."""
+    t = " ".join(str(text).split())
+    # pas d'ancre « Collect » : l'OCR le lit souvent de travers (« pllect »…) ;
+    # le montant + « Pollen from the … » suffit à identifier l'objectif
+    m = re.search(r"[\d,]+ (?:(?:Red|Blue|White) )?Pollen from the (.+?)(?: Field|\.| Fie)", t)
+    if m:
+        name = m.group(1).strip()
+        for suffix in (" Patch", " Forest"):
+            if name.endswith(suffix):
+                name = name[: -len(suffix)]
+        return ("Collect", name)
+    m = re.search(r"[\d,]+ (Red|Blue|White) Pollen", t)
+    if m:
+        return ("Collect", m.group(1).capitalize())
+    if re.search(r"[\d,]+ Pollen", t):
+        return ("Collect", "Any")
+    return None
 
 
 def color_field(color, bees):
@@ -149,6 +207,44 @@ def _near(rgb, colors):
     return False
 
 
+def _tint(title):
+    """Teinte de la scène (nuit) : couleur observée de la barre de titre / couleur de Natro (0xE5F0F7),
+    par canal. (1, 1, 1) de jour ou si la mesure n'est pas plausible."""
+    if title is None:
+        return (1.0, 1.0, 1.0)
+    ref = ((0xE5F0F7 >> 16) & 255, (0xE5F0F7 >> 8) & 255, 0xE5F0F7 & 255)
+    ratio = tuple(float(c) / r for c, r in zip(title, ref))
+    return ratio if all(0.3 <= x <= 1.1 for x in ratio) else (1.0, 1.0, 1.0)
+
+
+def _is(rgb, color, tint):
+    exp = (((color >> 16) & 255) * tint[0], ((color >> 8) & 255) * tint[1], (color & 255) * tint[2])
+    return all(abs(a - b) <= COLOR_TOL for a, b in zip(rgb[:3], exp))
+
+
+def _bar_state_rgb(rgb, title=None):
+    """nm_*QuestProg de Natro : barre « à faire » = rouge 0xF46C55 ou vert 0x6EFF60 ; bordure, titre ou
+    texte = inconnu ; toute autre couleur = « Complete! » (les verts pâles varient d'un PNJ à l'autre).
+    Ce sont exactement les couleurs vues sous Sober de jour ; `title` : couleur de la barre de titre
+    sur la même image, qui donne la teinte de nuit (les couleurs de Natro sont alors multipliées par elle)."""
+    rgb = tuple(int(v) for v in rgb[:3])
+    tint = _tint(title)
+    if any(_is(rgb, c, tint) for c in INCOMPLETE):
+        return "todo"
+    if any(_is(rgb, c, tint) for c in NEUTRAL):
+        return "unknown"
+    return "done"
+
+
+def _title_color(f, start):
+    """Couleur de la barre de titre au-dessus de la première barre (à gauche, loin du texte), ou None."""
+    y0 = int(start) - 22
+    if y0 < 0 or y0 + 12 > f.shape[0]:
+        return None
+    seg = f[y0:y0 + 12, 20:60, :3].reshape(-1, 3)
+    return tuple(int(v) for v in np.median(seg, axis=0))
+
+
 def _t(name):
     return template("quests/" + name)
 
@@ -165,9 +261,23 @@ class QuestManager:
         self._fed = {}
 
     # ------------------------------------------------------------ réglages
+    def _has_cooldown(self, giver):
+        """Black Bear et Brown Bear : 1 h entre deux quêtes (Natro : LastBlackQuest). La chaîne
+        principale (Mainline) du Black Bear n'a pas d'attente : la quête suivante est donnée aussitôt."""
+        if giver == "black":
+            return self.qcfg("black").get("mode") != "Mainline"
+        return giver == "brown"
+
     def qcfg(self, giver):
         q = self.cfg.setdefault("quests", {})
-        return q.setdefault(giver, {"enabled": False, "progress": "", "last": 0})
+        return q.setdefault(giver, {"enabled": False, "progress": "", "last": 0, "mode": "Repeatable"})
+
+    def _quest_names(self, giver):
+        """Noms de quêtes candidats pour la lecture du titre, selon le mode Black Bear."""
+        if giver != "black":
+            return list(QUESTS[giver])
+        rep, chain = _black_sets()
+        return list(chain if self.qcfg("black").get("mode") == "Mainline" else rep)
 
     def enabled(self):
         return [g for g in ORDER if self.qcfg(g).get("enabled")]
@@ -217,10 +327,41 @@ class QuestManager:
         H = f.shape[0]
         top, bottom = 150, max(560, H - 100)
         area = self.sub(f, 0, top, 310, bottom - top)
-        for name in GIVERS[giver][1]:
-            pos = find(area, _t(name), 50)
+        names = list(GIVERS[giver][1])
+        if giver == "black" and self.qcfg("black").get("mode") == "Mainline":
+            # pas de préfixe « Black Bear: » dans la chaîne principale : le
+            # titre de la quête sert d'en-tête (images Sober si présentes, sinon OCR)
+            names = [n.lower() for n in self._quest_names("black")] + names
+        for name in names:
+            try:
+                pos = find(area, _t(name), 50)
+            except OSError:
+                continue    # image d'en-tête absente : l'OCR prend le relais
             if pos:
                 return pos[1] + top
+        return None
+
+    def _gap_offset(self, f, head_y):
+        """Décalage du premier interstice (barre bleue) sous l'en-tête, ou None.
+        Image de Natro d'abord ; repli par contraste quand la teinte de nuit
+        change les couleurs de l'interface."""
+        H = f.shape[0]
+        if head_y is None or not 0 <= head_y < H - 10:
+            return None
+        pos = find(self.sub(f, 0, head_y, 306, H - head_y), _t("questbargap"), 5)
+        if pos is not None:
+            return pos[1]
+        top = max(int(head_y) - 6, 0)
+        bg_rows = f[top:max(int(head_y) - 3, top + 1), 20:280, :3]
+        if bg_rows.size == 0:
+            return None
+        bg = np.median(bg_rows.reshape(-1, 3), axis=0)
+        for y in range(int(head_y) + 16, min(int(head_y) + 42, H)):
+            row = f[y, 20:280, :3]
+            if row.size == 0:
+                continue
+            if float(np.abs(np.median(row, axis=0) - bg).mean()) > 22:
+                return y - int(head_y)
         return None
 
     def _log_strip(self, f):
@@ -238,10 +379,29 @@ class QuestManager:
         top, bottom = 150, max(560, H - 100)
         area = self.sub(f, 0, top, 310, bottom - top)
         words = report.ocr_words(Image.fromarray(area.clip(0, 255).astype("uint8")))
-        first, second = (GIVERS[giver][0].lower().split() + [""])[:2]
-        for i, (w, x, y, ww, hh) in enumerate(words):
-            if w.lower().strip(":.,") == first and i + 1 < len(words) \
-                    and words[i + 1][0].lower().strip(":.,").startswith(second[:4]):
+        # l'en-tête est une ligne « Black Bear » SEULE : les lignes de dialogue /
+        # d'objectifs mentionnant le PNJ (« Complete! Talk to Black Bear. ») ne
+        # doivent pas passer pour l'en-tête (elles décalent titre et barres)
+        want = " ".join(GIVERS[giver][0].lower().split())
+        # Black Bear mainline: le journal affiche seulement le nom de la quête
+        # (« Can't Without Ants »), sans préfixe « Black Bear: ».
+        mainline = set()
+        if giver == "black" and self.qcfg("black").get("mode") == "Mainline":
+            mainline = {re.sub(r"[^a-z0-9 ]", "", n.lower()).strip()
+                        for n in self._quest_names("black")}
+        lines = {}
+        for w, x, y, ww, hh in words:
+            key = int(round(y / 8))
+            lines.setdefault(key, []).append((x, w, y))
+        for key in sorted(lines):
+            row = sorted(lines[key])
+            text = " ".join(w for _, w, _ in row).lower().strip(":., ")
+            norm = re.sub(r"[^a-z0-9 ]", "", text).strip()
+            # la ligne d'en-tête commence par le nom du PNJ ; les lignes de
+            # dialogue (« Complete! Talk to Black Bear. ») commencent ailleurs
+            if (text == want or text.startswith(want + " ") or text.startswith(want + ":")
+                    or norm in mainline):
+                y = row[0][2]
                 self.e.dlog(f"Quest log: “{GIVERS[giver][0]}” read at y={y + top}")
                 return y + top
         return None
@@ -254,7 +414,7 @@ class QuestManager:
         for i in range(90):
             f = self.frame()
             y = self._find_header(f, giver)
-            if y is None and i % 3 == 0:       # lecture du texte : un peu lente, pas à chaque cran
+            if y is None and (i == 1 or i % 3 == 0):   # lecture du texte : un peu lente, pas à chaque cran
                 y = self._find_header_ocr(f, giver)
             if y is not None:
                 return f, y
@@ -292,7 +452,8 @@ class QuestManager:
         if area.size == 0:
             return None
         txt = " ".join(report.ocr_text(Image.fromarray(area.clip(0, 255).astype("uint8")), 7).split())
-        names = list(QUESTS[giver])
+        self._title_text = txt
+        names = self._quest_names(giver)
         low = {n.lower(): n for n in names}
         hit = difflib.get_close_matches(txt.lower(), list(low), n=1, cutoff=0.6)
         if not hit:      # le titre peut être collé à d'autres mots : on cherche chaque nom dedans
@@ -301,6 +462,14 @@ class QuestManager:
         return low[hit[0]] if hit else None
 
     # ------------------------------------------------------------ lecture d'une quête
+    def _bar_state(self, f, start, n):
+        """État de la barre d'objectif n (couleur du pixel de la barre, comme Natro)."""
+        H = f.shape[0]
+        y = start + BAR_GAP + 5 + BAR_SIZE * (n - 1)
+        if not 0 <= y < H:
+            return "unknown"
+        return _bar_state_rgb(f[y, BAR_INSET + 10, :3], _title_color(f, start))
+
     def read(self, giver):
         """nm_*QuestProg : renvoie {"name", "steps": [(n, action, cible, état)]} ou None."""
         if not self.open_questlog():
@@ -318,16 +487,29 @@ class QuestManager:
         self.e.wait(0.3)
         f = self.frame()
         head_y = self._find_header(f, giver) or head_y
-        gap = find(self.sub(f, 0, head_y, 306, H - head_y), _t("questbargap"), 5)
+        gap = self._gap_offset(f, head_y)
         if gap is None:
             self.e.warn_once("qgap" + giver, f"{GIVERS[giver][0]}: quest bars not found in the quest log.")
             self.e.debug_shot(f"quest_{giver}")
             return UNREADABLE
-        start = head_y + gap[1]
+        start = head_y + gap
+        if giver == "brown":
+            return self._read_brown(f, start)
         title_area = self.sub(f, 0, start - 30, 306, 30)
-        quest = next((n for n in QUESTS[giver] if find(title_area, _t(n.lower()), 10)), None)
+        quest = None
+        for n in self._quest_names(giver):
+            try:
+                if find(title_area, _t(n.lower()), 10):
+                    quest = n
+                    break
+            except OSError:
+                continue    # pas d'image de titre pour cette quête (chaîne Mythic Egg) : OCR ci-dessous
         if quest is None:
             quest = self.ocr_title(f, start, giver)
+        if quest is None and "talk to" in getattr(self, "_title_text", "").lower():
+            # le texte lu dit de parler au PNJ : quête terminée, on va la rendre
+            # (plutôt que de rester bloqué sur un titre non reconnu)
+            return {"name": "Complete", "steps": [(1, "Collect", "Any", "done")]}
         if quest is None:
             # Le nom n'est pas lu (sans tesseract, les titres de Natro ne collent pas sous Sober).
             # On sait quand même qu'il y a une quête : on lit ses barres, une par une.
@@ -355,13 +537,11 @@ class QuestManager:
         steps = QUESTS[giver][quest]
         # toute la quête doit être visible (sinon on descend un peu)
         for _ in range(5):
-            found, y = 0, start
-            for _s in steps:
-                if find(self.sub(f, BAR_INSET, y, 300, BAR_GAP + 1), _t("questbargap"), 5):
-                    found += 1
-                    y += BAR_SIZE
-                else:
+            found = 0
+            for k in range(len(steps)):
+                if self._bar_state(f, start, k + 1) == "unknown":
                     break
+                found += 1
             if found >= len(steps):
                 break
             oy = self.oy(f)
@@ -370,19 +550,64 @@ class QuestManager:
             self.e.wait(0.5)
             f = self.frame()
             hy = self._find_header(f, giver)
-            g2 = find(self.sub(f, 0, hy, 306, H - hy), _t("questbargap"), 5) if hy is not None else None
-            start = hy + g2[1] if g2 else start - 150
+            if hy is None:
+                hy = self._find_header_ocr(f, giver)
+            g2 = self._gap_offset(f, hy) if hy is not None else None
+            start = hy + g2 if hy is not None and g2 is not None else start - 150
         out = []
         for n, action, where in steps:
-            x, y = BAR_INSET + 10, BAR_SIZE * (n - 1) + start + BAR_GAP + 5
-            if 0 <= y < H:
-                rgb = f[y, x, :3]
-                state = ("todo" if _near(rgb, INCOMPLETE) else
-                         "unknown" if _near(rgb, NEUTRAL) else "done")
-            else:
-                state = "unknown"
-            out.append((n, action, where, state))
+            out.append((n, action, where, self._bar_state(f, start, n)))
         return {"name": quest, "steps": out}
+
+    def _read_brown(self, f, start):
+        """nm_BrownQuestProg : pas de nom fixe, on lit chaque objectif en OCR."""
+        from PIL import Image
+        from . import report
+        if not report.ocr_available():
+            self.e.warn_once("qbrownocr", "Brown Bear: install tesseract so Natrux can read its objectives.")
+            return UNREADABLE
+        H = f.shape[0]
+        # limiter à la section Brown : la barre de titre blanche suivante
+        # (quest suivante) termine la section — sans ça, l'OCR embarque les
+        # objectifs des quêtes en dessous (Polar, Panda…) comme objectifs Brown
+        end = H
+        panel = f[:, :306]
+        bright_row = (panel.min(axis=2) > 200).mean(axis=1)
+        for yy in range(start + BAR_SIZE, H):
+            if bright_row[yy] > 0.85:
+                end = yy
+                break
+        area = self.sub(f, 0, start, 306, end - start)
+        words = report.ocr_words(Image.fromarray(area.clip(0, 255).astype("uint8")))
+        lines, cur, cury = [], [], None
+        for w, x, y, ww, hh in sorted(words, key=lambda t: (t[2], t[1])):
+            if cury is None or abs(y - cury) <= 6:
+                cur.append((x, w))
+                cury = y if cury is None else cury
+            else:
+                lines.append(" ".join(t for _, t in sorted(cur)))
+                cur, cury = [(x, w)], y
+        if cur:
+            lines.append(" ".join(t for _, t in sorted(cur)))
+        merged = []
+        for ln in (" ".join(s.split()) for s in lines):
+            if merged and not merged[-1].rstrip().endswith((".", "!")):
+                merged[-1] += " " + ln        # objectif coupé en deux lignes
+            elif ln:
+                merged.append(ln)
+        steps, n = [], 0
+        for ln in merged:
+            parsed = parse_brown_line(ln)
+            if not parsed:
+                continue
+            n += 1
+            state = "done" if "Complete!" in ln else "todo"
+            bar = self._bar_state(f, start, n)
+            if bar in ("todo", "done"):
+                state = bar
+            steps.append((n, parsed[0], parsed[1], state))
+        self.e.dlog(f"Brown Bear objectives read: {steps}")
+        return {"name": "Brown Bear", "steps": steps}
 
     def show(self, giver, prog, note=""):
         """Texte affiché dans l'onglet Quests."""
@@ -420,7 +645,14 @@ class QuestManager:
                 H, W = f.shape[:2]
                 pos = find(self.sub(f, W // 2 - 50, 2 * H // 3, 100, H // 3), _t("dialog"), 10, last=True)
                 if pos is None:
-                    break
+                    # le template Windows du dialogue rate souvent sous Sober :
+                    # clics d'avancement fixes en bas au centre tant que le
+                    # prompt E du PNJ n'est pas revenu (dialogue terminé)
+                    if self.e.vision.e_button_high(f):
+                        break
+                    self.e.click_at(W // 2, H - 110)
+                    self.e.wait(0.4)
+                    continue
                 self.e.click_at(W // 2, 2 * H // 3 + pos[1] - 15)
                 self.e.wait(0.15)
             self.e.mouse_move(350, self.oy(f) + 100)
@@ -465,6 +697,17 @@ class QuestManager:
         todo = [s for s in prog["steps"] if s[3] == "todo"]
         if not todo:
             return ("done", None)
+        # Comme nm_*QuestProg : mémoriser tous les objectifs en parallèle, même
+        # si la première barre de pollen va nous envoyer dans un champ.
+        from .bugrun import QUEST_NAMES
+        for _, action, where, _ in todo:
+            if action == "Kill":
+                mob = QUEST_NAMES.get("Ladybugs" if where == "All" else where)
+                if mob and mob not in self.e.quest_mobs:
+                    self.e.quest_mobs.add(mob)
+                    self.e.log(f"Quest: {where} added to the bug run.")
+            elif action == "Get" and where == "Ant":
+                self.e.quest_ant = True
         for n, action, where, _ in todo:            # nourrir : rapide, à faire tout de suite
             if action == "Feed":
                 key = f"{giver}|{prog.get('name')}|{where}"
@@ -481,35 +724,33 @@ class QuestManager:
         giveup = self.cfg.setdefault("quest_giveup", {})
         for key in [k for k in giveup if k.startswith(giver + "|") and k.split("|")[1] != prog.get("name")]:
             giveup.pop(key)                         # quête suivante : on oublie les abandons
+        any_seen = False
         for n, action, where, _ in todo:            # d'abord la récolte, dans l'ordre de Natro
             if action != "Collect":
                 continue
             if giveup.get(f"{giver}|{prog.get('name')}|{n}", {}).get("skip_until", 0) > time.time():
                 continue                            # trop long (pétales au hasard…) : abandonné un moment
+            if where == "Ant":
+                self.e.warn_once("qant", "Quest objective not supported yet: Ant Field pollen.")
+                continue
             w = where.lower()
             if w == "any":
-                return ("any", None)
+                # Natro : « any » met QuestGatherField à "None" SANS arrêter la
+                # recherche — un objectif concret plus loin (ou le PNJ suivant)
+                # peut encore donner un champ. On continue donc.
+                any_seen = True
+                continue
             field = color_field(w, bees) or where
             return ("field", field)
-        mob_last = self.cfg.setdefault("mob_last", {})
+        if any_seen:
+            return ("any", None)
         for n, action, where, _ in todo:
-            if action == "Kill" and where in MOBS:
-                # comme Natro : le bug run s'en charge (QuestLadybugs, QuestSpider…)
-                from .bugrun import QUEST_NAMES
-                mob = QUEST_NAMES.get(where)
-                if mob and mob not in self.e.quest_mobs:
-                    self.e.quest_mobs.add(mob)
-                    self.e.log(f"Quest: {where} added to the bug run.")
-                continue
-            elif action == "Get" and where in ("BlueBoost", "RedBoost"):
+            if action == "Get" and where in ("BlueBoost", "RedBoost"):
                 bid = "blue" if where == "BlueBoost" else "red"
                 if self.e.booster_ready(bid):
                     return ("boost", bid)
-            elif action == "Get" and where == "Ant":
-                self.e.quest_ant = True                  # machines.ant fera l'Ant Challenge
-            elif action == "Get":
-                what = "Ant Challenge" if where == "Ant" else where
-                self.e.warn_once(f"q{action}{where}", f"Quest objective not supported yet: {what}.")
+            elif action == "Get" and where != "Ant":
+                self.e.warn_once(f"q{action}{where}", f"Quest objective not supported yet: {where}.")
         return ("wait", "waiting for monsters to respawn / unsupported objectives")
 
     def check(self, giver):
@@ -529,7 +770,7 @@ class QuestManager:
         if prog is None:
             self.e.log(f"{name}: no quest in the quest log, going to get one.")
         if finished:
-            if giver == "black" and time.time() - q.get("last", 0) < BLACK_COOLDOWN:
+            if self._has_cooldown(giver) and time.time() - q.get("last", 0) < BLACK_COOLDOWN:
                 mins = int((BLACK_COOLDOWN - (time.time() - q.get("last", 0))) // 60) + 1
                 self.show(giver, prog, f"Next quest in {mins} min")
                 return ("done", None)
@@ -537,7 +778,7 @@ class QuestManager:
                 self.e.log(f"{name}: “{prog['name'] or 'quest'}” complete, handing it in.")
             handed_in = prog is not None
             if self.talk(giver, again=handed_in):
-                if giver == "black":
+                if giver in ("black", "brown"):
                     q["last"] = time.time()
                 if handed_in:
                     self.cfg["quests_done"] = int(self.cfg.get("quests_done", 0)) + 1
@@ -545,7 +786,7 @@ class QuestManager:
                 prog = self.read(giver)
                 if prog == UNREADABLE:
                     prog = None
-                if prog is None and handed_in and giver != "black":
+                if prog is None and handed_in and giver not in ("black", "brown"):
                     prog = self.take_new(giver)
                 if prog is not None:
                     self.e.log(f"{name}: new quest “{prog['name'] or '(name not read)'}”.")
@@ -588,7 +829,7 @@ class QuestManager:
                             for n in (watch or {}).get("steps", [])]
                     break
                 if kind == "any":
-                    break                          # la récolte normale fait avancer la quête
+                    continue                       # Natro : QuestGatherField reste "None" → PNJ suivant
         except RuntimeError as exc:
             self.e.log(f"[!] Quests skipped: {exc}")
         finally:
@@ -645,17 +886,16 @@ class QuestManager:
     def _bar_states(self, f, head_y, ns):
         """État des barres n° `ns` de la quête sous l'en-tête (lecture de l'image seulement)."""
         H = f.shape[0]
-        gap = find(self.sub(f, 0, head_y, 306, H - head_y), _t("questbargap"), 5)
+        gap = self._gap_offset(f, head_y)
         if gap is None:
             return None
-        start = head_y + gap[1]
+        start = head_y + gap
         out = {}
         for n in ns:
             y = BAR_SIZE * (n - 1) + start + BAR_GAP + 5
             if not 0 <= y < H:
                 return None                    # barre hors de l'écran : on fera défiler
-            rgb = f[y, BAR_INSET + 10, :3]
-            out[n] = "todo" if _near(rgb, INCOMPLETE) else "unknown" if _near(rgb, NEUTRAL) else "done"
+            out[n] = _bar_state_rgb(f[y, BAR_INSET + 10, :3], _title_color(f, start))
         return out
 
     def bar_numbers(self, giver, n):
@@ -668,12 +908,13 @@ class QuestManager:
         f = self.frame()
         hy = self._find_header(f, giver)
         if hy is None:
+            hy = self._find_header_ocr(f, giver)
+        if hy is None:
             return None
-        H = f.shape[0]
-        gap = find(self.sub(f, 0, hy, 306, H - hy), _t("questbargap"), 5)
+        gap = self._gap_offset(f, hy)
         if gap is None:
             return None
-        y0 = hy + gap[1] + BAR_SIZE * (n - 1) + BAR_GAP
+        y0 = hy + gap + BAR_SIZE * (n - 1) + BAR_GAP
         crop = self.sub(f, BAR_INSET, y0, 290, BAR_SIZE - BAR_GAP)
         txt = report.ocr_text(Image.fromarray(crop.clip(0, 255).astype("uint8")), 6)
         num = r"(\d[\d,. ]*\d|\d)"
@@ -741,7 +982,7 @@ class QuestManager:
                     return False
                 prog = self.read(w["giver"])
                 if prog in (None, UNREADABLE) or prog.get("name") != w["name"]:
-                    return prog is None        # plus de quête dans le journal : rien à faire ici
+                    return False             # en-tête absent ≠ barres terminées
                 states = {n: st for n, _a, _w, st in prog["steps"]}
         except RuntimeError:
             return False

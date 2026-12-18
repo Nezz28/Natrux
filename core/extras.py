@@ -117,7 +117,7 @@ def loot_lidart(e):
 def loot_honeystorm(e, from_snow_machine=False):
     """Après le Honeystorm : on balaie le champ de tokens, outil en main (clic maintenu)."""
     e.nm_walk(11, "forward")
-    if not e.cfg.get("disable_tool_use", False):
+    if e.cfg.get("tool_mode") != "Off":
         e.kb.down(BTN_LEFT)
     try:
         for _ in range(2):

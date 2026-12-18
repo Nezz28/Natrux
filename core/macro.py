@@ -152,6 +152,8 @@ class Engine(threading.Thread):
     # =============================================================== outil (clic)
     def start_autoclick(self):
         """Clic gauche en continu pendant la récolte (outil de collecte)."""
+        if self.cfg.get("tool_mode") == "Off":
+            return
         if getattr(self, "_click_thread", None) and self._click_thread.is_alive():
             return
         self._click_stop = threading.Event()
@@ -1748,6 +1750,22 @@ class Engine(threading.Thread):
         self.wait(0.5)
         return True
 
+    def wait_e_prompt(self, timeout=2.0):
+        """Divergence Natrux : comme press_e_if_prompt, mais attend jusqu'à `timeout` s l'invite
+        « E » après un trajet (Natro vérifie l'image une seule fois ; sous Sober elle apparaît
+        parfois un peu après l'arrivée)."""
+        if not self.vision.available():
+            return self.press_e_if_prompt()
+        for _ in range(max(int(timeout / 0.15), 1)):
+            self.check()
+            f = self.frame()
+            if f is not None and self.vision.e_button_high(f):
+                self.tap("interact", 0.1)
+                self.wait(0.5)
+                return True
+            self.wait(0.15)
+        return False
+
     def collect_list(self):
         """Dans l'ordre de nm_Collect de Natro : machines et distributeurs, Beesmas, puis le reste."""
         out = [(cid, name, cd, cid == "royaljellydis") for cid, name, cd in natro.COLLECTS]
@@ -1779,7 +1797,7 @@ class Engine(threading.Thread):
                     self.wait(0.5)
                     self.nm_walk(6, "forward")
                     self.wait(0.5)
-                if self.press_e_if_prompt():
+                if self.wait_e_prompt():          # divergence Natrux, voir wait_e_prompt
                     self.log(f"Collected: {name}.")
                     self.stats.collects += 1
                     collected = True
@@ -1801,7 +1819,11 @@ class Engine(threading.Thread):
                         extras.LOOT[cid](self)
                     break
                 # pas de bouton E : pas encore prêt ? on lit le temps restant affiché par le jeu
+                self.wait(0.4)
                 left = self.read_cooldown_left()
+                if left is None:
+                    self.wait(0.4)
+                    left = self.read_cooldown_left()
                 if left:
                     break
             now = time.time()
@@ -1904,8 +1926,7 @@ class Engine(threading.Thread):
     def main_loop(self):
         slots = [s for s in self.cfg["field_slots"] if s.get("enabled")]
         if not slots:
-            self.log("No field enabled.")
-            return
+            self.log("No field enabled: quest-only mode.")
         if self.vision.available():
             f = self.vision.frame()
             lat = self.vision.last_grab_s or 0
@@ -1939,7 +1960,7 @@ class Engine(threading.Thread):
             threading.Thread(target=self._bag_monitor, daemon=True).start()
         self.wh_status("Macro: Started", webhook.GREEN)
         while True:
-            for slot in slots:
+            for slot in (slots or [None]):
                 if self.vision.available():
                     # fenêtre d'amulette restée ouverte (reconnexion…) : le réglage de cette
                     # amulette, reconnue à son titre (sinon le plus prudent des trois)
@@ -1953,7 +1974,14 @@ class Engine(threading.Thread):
                 self.bosses.run_due()
                 self.planters.run()                 # nm_Planter (Manual Planters de Natro)
                 self.do_boosters()
-                self.gather(self.quests.next_slot() or slot)
+                quest_slot = self.quests.next_slot()
+                if quest_slot:
+                    self.gather(quest_slot)
+                elif slot:
+                    self.gather(slot)
+                else:
+                    self.warn_once("noquest", "No field enabled and no quest objective right now; waiting.")
+                    self.wait(30)
                 self.cycles += 1
                 self.stats.cycles = self.cycles
                 self.log(f"Cycle {self.cycles} done: {self.cycle_summary()}.")

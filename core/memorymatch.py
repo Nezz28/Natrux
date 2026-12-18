@@ -30,7 +30,7 @@ def play(e, game):
         e.reset_character(convert=game != "Night")
         e.set_phase(f"{game} Memory Match" + (" (attempt 2)" if attempt else ""))
         e.run_script("gtc", GAMES[game][1])
-        if e.press_e_if_prompt():
+        if e.wait_e_prompt():                     # divergence Natrux, voir wait_e_prompt
             e.log(f"{game} Memory Match found.")
             st["last"] = time.time()
             e.save_cfg()

@@ -82,8 +82,8 @@ def _defaults():
         "mondo_last": 0,
         "boss_kills": 0,
         # --- quêtes (Black Bear, Polar Bear, Bucko Bee, Riley Bee) ---
-        "quests": {g: {"enabled": False, "progress": "", "last": 0}
-                   for g in ("polar", "black", "bucko", "riley")},
+        "quests": {g: {"enabled": False, "progress": "", "last": 0, "mode": "Repeatable"}
+                   for g in ("polar", "black", "bucko", "riley", "brown")},
         "quest_gather_mins": 5,
         "quest_return": "Walk",
         "quest_watch": True,
