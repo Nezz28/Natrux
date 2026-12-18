@@ -99,6 +99,7 @@ def _defaults():
         "bg_visible": True,
         "bg_join": True,
         "bg_viewer": True,
+        "bg_mute": False,              # Sober démarre sans accès audio (jeu muet, fenêtre montrée ou non)
         "viewer_fps": 30,              # images/s de la vue en direct (tuile Gather et fenêtre)             # fenêtre « vue du jeu » quand le jeu tourne sans fenêtre
         "autolaunch": "Background",     # F1 sans Roblox ouvert : Background / Window / Off
         "private_server": "",           # lien de serveur privé (facultatif)

@@ -3026,7 +3026,8 @@ class App:
         sws.pack(side="left", pady=(18, 0))
         self.switch(sws, self.cfg, "bg_visible", "Show the game window").pack(side="left", padx=(0, 20))
         self.switch(sws, self.cfg, "bg_join", "Join Bee Swarm automatically").pack(side="left", padx=(0, 20))
-        self.switch(sws, self.cfg, "bg_viewer", "Open the live view in its own window").pack(side="left")
+        self.switch(sws, self.cfg, "bg_viewer", "Open the live view in its own window").pack(side="left", padx=(0, 20))
+        self.switch(sws, self.cfg, "bg_mute", "Mute the game (applies on next game start)").pack(side="left")
         lv = ctk.CTkFrame(bg.body, fg_color="transparent")
         lv.pack(fill="x", pady=(12, 0))
         label(lv, "Live view speed (images per second)", 12).pack(side="left", padx=(0, 10))
@@ -3694,7 +3695,8 @@ class App:
         def worker():
             try:
                 s.start(w, h, visible=self.cfg.get("bg_visible", True), log=self.log,
-                        join_bss=self.cfg.get("bg_join", True), join_url=url)
+                        join_bss=self.cfg.get("bg_join", True), join_url=url,
+                        mute=self.cfg.get("bg_mute", False))
                 self.log("Background mode on: the macro now plays in the game screen. "
                          "Press F1 when Bee Swarm is loaded.")
                 self.q.put(("call", lambda: self._bg_text(f"Running · {w}x{h} · F1 to start the macro")))
