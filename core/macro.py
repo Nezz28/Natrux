@@ -133,17 +133,19 @@ class Engine(threading.Thread):
             self.log("Resumed.")
             self.status(self.phase)
 
+    def _check_gather(self, remaining):
+        # Ne pas démarrer une lecture d'écran juste avant de relâcher une touche.
+        if self.gather_check and remaining > 0.15 and self.clock - self._last_check >= 0.25:
+            self._last_check = self.clock
+            reason = self.gather_check()
+            if reason:
+                raise GatherInterrupt(reason)
+
     def wait(self, seconds):
         target = self.clock + max(seconds, 0.0)
         while True:
             self.check()
-            # la vérification (sac, hotbar) prend du temps, touches appuyées : pas juste avant la fin
-            if (self.gather_check and self.clock - self._last_check >= 0.25
-                    and target - self.clock > 0.15):
-                self._last_check = self.clock
-                reason = self.gather_check()
-                if reason:
-                    raise GatherInterrupt(reason)
+            self._check_gather(target - self.clock)
             remaining = target - self.clock
             if remaining <= 1e-4:
                 return
@@ -537,16 +539,22 @@ class Engine(threading.Thread):
         base = max(float(self.cfg["move_speed"]), 1.0)
         target = 4 * float(tiles)
         if not self.speed_correction():
-            self.wait(max(target - 0.125, 0) / base)
+            self.wait(target / base)
             return
-        dist = 0.125
-        v, t = self.current_speed(haste_cap), self.clock
+        start = self.clock
+        v = self.current_speed(haste_cap)
+        t = self.clock
+        # Comme Walk() de Natro : le mouvement pendant la première lecture de vitesse compte déjà.
+        dist = 0.125 + v * (t - start)
         while dist < target:
             left = (target - dist) / v
             if left <= 0.07:                    # dernier bout : sans relire l'écran
                 self.wait(left)
                 return
-            self.wait(0.05)
+            # La marche corrigée ne fait que des pauses de 50 ms : c'est la distance
+            # restante du mouvement entier qui détermine si on peut l'interrompre.
+            self._check_gather(left)
+            self.wait(0.05 - (self.clock - t))
             v2 = self.current_speed(haste_cap)
             t2 = self.clock
             dist += (v + v2) / 2 * (t2 - t)
@@ -556,7 +564,7 @@ class Engine(threading.Thread):
         if not self.cfg.get("speed_correction", True) or not self.vision.available():
             return False
         # capture trop lente (capture d'écran classique) : la correction ferait plus de mal que de bien
-        return getattr(self.vision, "last_grab_s", 0) < 0.12
+        return (self.vision.last_grab_s or 0) < 0.12
 
     def current_speed(self, haste_cap=0):
         base = max(float(self.cfg["move_speed"]), 1.0)
@@ -718,6 +726,7 @@ class Engine(threading.Thread):
         return True
 
     def goto_field(self, field):
+        self.set_shift_lock(False)
         if self.cfg.get("use_custom_paths", True) and C.has_path(field):
             self.log(f"Custom path to {field}.")
             return self.play_path(field)
