@@ -454,6 +454,22 @@ class Vision:
         W = f.shape[1]
         return find(self.sub(f, W // 2 - 200, self.oy(f) + 36, 400, 120), template("e_button"), 2) is not None
 
+    def blue_portal(self, f):
+        """Distingue « E Enter the Portal » de « E Open Shop » sur le même trajet."""
+        cx, y = f.shape[1] // 2, self.oy(f) + 40
+        key = self.sub(f, cx - 170, y + 3, 58, 50)
+        if key.size == 0 or (key.min(axis=2) > 200).mean() < 0.65:
+            return False
+        # Même panneau bleu, mais trois mots blancs de largeurs différentes.
+        label = self.sub(f, cx - 105, y, 280, 56)
+        ink = np.flatnonzero((label.min(axis=2) > 196).any(axis=0))
+        gaps = np.flatnonzero(np.diff(ink) > 10)
+        if gaps.size != 2:
+            return False
+        a, b = gaps
+        return (70 <= ink[a] - ink[0] <= 90 and 35 <= ink[b] - ink[a + 1] <= 55
+                and 80 <= ink[-1] - ink[b + 1] <= 100)
+
     def e_button_high(self, f):
         """nm_imgSearch("e_button.png", 30, "high")"""
         H, W = f.shape[:2]
