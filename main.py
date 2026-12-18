@@ -3832,6 +3832,8 @@ class App:
 
     def start(self, wait_for_game=False):
         e = self.engine
+        if e is not None and e.is_alive() and getattr(e, "_stop_ev", None) is not None and e._stop_ev.is_set():
+            e.join(timeout=2.0)                  # arrêt tout juste demandé : on laisse l'ancien thread finir
         if (not wait_for_game and e is not None and e.is_alive()
                 and str(getattr(e, "phase", "")).startswith("Waiting for Roblox")):
             e.skip_wait = True                   # déjà dans le jeu : F1 / Start = on y va
