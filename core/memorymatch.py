@@ -37,6 +37,10 @@ def play(e, game):
             e.wait(1.5)
             solve(e, game)
             return True
+        # pas de bouton E : on garde ce que voit la macro au bout du trajet (settings/debug_mm_*.png)
+        e.log(f"{game} Memory Match: no machine prompt at the end of the path (attempt {attempt + 1}).")
+        e._last_debug = 0
+        e.debug_shot(f"mm_{game.lower()}_try{attempt + 1}")
     if game != "Night":
         st["last"] = time.time()
         e.save_cfg()
