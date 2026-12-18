@@ -58,6 +58,7 @@ class Engine(threading.Thread):
         self.bag = None
         self.meter = BagMeter(cfg["bag"])
         self.hotbar_last = {}
+        self.last_whirligig = -10 ** 9        # horloge du dernier retour Whirligig (Natro : LastWhirligig)
         self.cycles = 0
         self.phase = ""
         self._cat, self._cat_t, self.spent = "other", 0.0, {}    # où passe le temps (voir cycle_summary)
@@ -1406,7 +1407,11 @@ class Engine(threading.Thread):
         if rot_dir != "None":
             self.send_keys(f"{{{self.k('rot_right' if rot_dir == 'Left' else 'rot_left')} {rot_n}}}")
         self.convert_gather_flag = True
-        if slot.get("return_type", "Walk") == "Walk":
+        ret = slot.get("return_type", "Walk")
+        if ret == "Whirligig" and self._whirligig_ready() and self.whirligig_return():
+            self.record_stop(keep=False)
+            return
+        if ret in ("Walk", "Whirligig"):          # Whirligig indisponible : repli sur le retour à pied
             # le trajet de retour de Natro part du champ : si le motif nous a fait dériver
             # (ou sortir du champ), on revient d'abord sur l'arroseur
             if self.cfg.get("sprinkler_type") == "Supreme" and self.vision.available():
@@ -1610,6 +1615,48 @@ class Engine(threading.Thread):
                 self.kb.up(self.key(way))
             self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} ({dist / 4:.0f} tiles)")
         return False
+
+    def _whirligig_ready(self):
+        """Natro : WhirligigKey réglée et plus de 180 s depuis le dernier retour.
+        Natrux (optionnel, 0 = comme Natro) : whirligig_min_bag — ne pas brûler un
+        Whirligig pour un petit sac."""
+        slot = int(self.cfg.get("whirligig_slot", 0) or 0)
+        if not (2 <= slot <= 7 and self.clock - self.last_whirligig > 180):   # Natro : slots 2-7 (1 = arroseur)
+            return False
+        min_bag = int(self.cfg.get("whirligig_min_bag", 0) or 0)
+        return not min_bag or (self.bag_percent() or 0) >= min_bag
+
+    def whirligig_return(self):
+        """Natro nm_WhirligigReturn : touche du Whirligig (hotbar), caméra ruche, conversion.
+        Repli sûr propre à Natrux : pas de Whirligig visible dans la hotbar → on marche
+        (Natro avertit « No Whirligigs » et finit au reset)."""
+        f = self.frame()
+        if f is None:
+            return False
+        H, W = f.shape[:2]
+        strip = self.vision.sub(f, W // 2 - 260, H - 101, 75 * 7, 66)
+        if find(strip, machines.img("inventory/whirligigslot"), 10) is None:
+            self.log(f"[!] No Whirligigs: nothing in hotbar slot {int(self.cfg.get('whirligig_slot', 0))}; "
+                     "walking back instead.")
+            self.wh_status("Warning: No Whirligigs (walking back instead)", webhook.RED)
+            return False
+        self.tap(f"slot{int(self.cfg.get('whirligig_slot', 0))}")
+        self.wait(2)                                   # au sol, comme Natro
+        for _ in range(10):
+            self.tap("rot_down")
+        for _ in range(7):
+            self.tap("rot_up")
+        for _ in range(10):
+            self.tap("zoom_in")
+        self.last_whirligig = self.clock
+        f = self.frame()
+        if f is not None and self.vision.at_hive(f):
+            self.set_phase("Returning to hive (Whirligig)")
+            self.convert()
+        else:
+            self.log("[!] Whirligig: hive not confirmed after teleporting, converting by reset.")
+            self.reset_character(convert=True)
+        return True
 
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
