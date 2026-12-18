@@ -453,49 +453,152 @@ def _ofont(kind, size):
     return _OVERLAY_FONTS[key]
 
 
-def live_overlay_layer(size, phase, res, speed, hover):
-    """Calque RVBA (dessiné en 2x puis réduit, pour des bords lisses) : pastilles en haut à gauche
-    et barre du bas avec « Pop out » / « Full log », comme les widgets qu'il remplace.
-    Renvoie (calque, {bouton: rectangle})."""
-    W, H = size
-    k = 2
-    layer = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
+class _DropdownPopup(tk.Toplevel):
+    """Liste déroulante d'un NxOptionMenu : une vraie fenêtre sans bordure, pas un menu natif.
+    Elle reste ouverte jusqu'à un choix, un clic ailleurs ou Échap (le menu natif de Tk se
+    refermait dès le relâchement du bouton sous XWayland : il fallait garder le clic enfoncé)."""
 
-    def pill(x, y, text, fnt, fill, color, min_w=0, pad=12, h=26):
-        tw = d.textlength(text, font=fnt)
-        w = max(min_w * k, tw + 2 * pad * k)
-        d.rounded_rectangle([x, y, x + w, y + h * k], radius=h * k // 2, fill=fill)
-        d.text((x + w / 2, y + h * k / 2), text, font=fnt, fill=color, anchor="mm")
-        return x + w
+    def __init__(self, menu):
+        super().__init__(menu)
+        self.menu = menu
+        self.withdraw()
+        self.overrideredirect(True)
+        try:
+            self.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self.configure(bg=BORDER_2)
+        fnt = font(13)
+        values = [str(v) for v in menu._values]
+        cur = menu.get()
+        icons = getattr(menu, "_nx_icons", {}) or {}
+        row_h = max(34, int(tkfont.Font(font=fnt).metrics("linespace")) + 12)
+        icon_w = 0
+        if icons:
+            icon_w = max(i.width() for i in icons.values() if i is not None) + 8
+        text_w = max((tkfont.Font(font=fnt).measure(v) for v in values), default=40)
+        w = max(menu.winfo_width(), text_w + icon_w + 36)
+        x, y = menu.winfo_rootx(), menu.winfo_rooty() + menu.winfo_height() + 2
+        room = max(row_h * 3, self.winfo_screenheight() - y - 40)
+        total = row_h * len(values)
+        h = min(total, room, 640)
+        if y + h > self.winfo_screenheight() - 20:             # pas la place dessous : au-dessus
+            y = max(10, menu.winfo_rooty() - h - 2)
+        self._canvas = tk.Canvas(self, bg=CARD_2, highlightthickness=0, bd=0, width=w - 2, height=h)
+        self._canvas.pack(padx=1, pady=1, fill="both", expand=True)
+        inner = tk.Frame(self._canvas, bg=CARD_2)
+        self._canvas.create_window(0, 0, window=inner, anchor="nw", width=w - 2)
+        self._rows = []
+        for v in values:
+            row = tk.Frame(inner, bg=CARD_2, height=row_h)
+            row.pack(fill="x")
+            row.pack_propagate(False)
+            lab = tk.Label(row, text=v, image=icons.get(v), compound="left", anchor="w", bg=CARD_2,
+                           fg=HONEY if v == cur else TEXT, font=fnt, padx=12, cursor="hand2")
+            lab.pack(fill="both", expand=True)
+            for wd in (row, lab):
+                wd.bind("<Enter>", lambda e, r=row, l=lab: self._hover(r, l, True))
+                wd.bind("<Leave>", lambda e, r=row, l=lab: self._hover(r, l, False))
+                wd.bind("<ButtonRelease-1>", lambda e, val=v: self._pick(val))
+                wd.bind("<MouseWheel>", self._wheel)
+                wd.bind("<Button-4>", self._wheel)
+                wd.bind("<Button-5>", self._wheel)
+            self._rows.append((row, lab))
+        inner.update_idletasks()
+        self._canvas.configure(scrollregion=(0, 0, w - 2, total))
+        self._scrolls = total > h
+        self._row_h, self._total = row_h, max(total, 1)
+        self._canvas.bind("<MouseWheel>", self._wheel)
+        self._canvas.bind("<Button-4>", self._wheel)
+        self._canvas.bind("<Button-5>", self._wheel)
+        if self._scrolls and cur in values:                    # montre la valeur actuelle
+            self._canvas.yview_moveto(max(0.0, (values.index(cur) * row_h - h / 2) / total))
+        self.geometry(f"{w}x{h + 2}+{x}+{y}")
+        self.deiconify()
+        self.lift()
+        self._top = menu.winfo_toplevel()
+        _hook_toplevel(self._top)
+        self.bind("<Escape>", lambda e: self.close())
 
-    x = 16 * k
-    x = pill(x, 16 * k, "●  LIVE", _ofont("bold", 11 * k), BG, TEXT, min_w=70) + 6 * k
-    x = pill(x, 16 * k, res, _ofont("mono", 11 * k), BG, MUTED) + 6 * k
-    if speed:
-        pill(x, 16 * k, speed, _ofont("bold", 11 * k), HONEY, ON_HONEY)
+    def _hover(self, row, lab, on):
+        bg = BORDER if on else CARD_2
+        row.configure(bg=bg)
+        lab.configure(bg=bg)
 
-    bw, bh = round(W * 0.95), 52
-    bx0, by1 = (W - bw) // 2, H - 16
-    by0 = by1 - bh
-    d.rounded_rectangle([bx0 * k, by0 * k, (bx0 + bw) * k, by1 * k], radius=16 * k, fill=BG,
-                        outline=BORDER, width=k)
-    btns = {}
-    right = bx0 + bw - 8
-    for name, text in (("log", "Full log"), ("pop", "Pop out")):
-        x1, x0 = right, right - 80
-        y0 = by0 + (bh - 32) // 2
-        d.rounded_rectangle([x0 * k, y0 * k, x1 * k, (y0 + 32) * k], radius=16 * k,
-                            fill=BORDER_2 if hover == name else CARD_2, outline=BORDER, width=k)
-        d.text(((x0 + x1) / 2 * k, (y0 + 16) * k), text, font=_ofont("bold", 12 * k), fill=TEXT, anchor="mm")
-        btns[name] = (x0, y0, x1, y0 + 32)
-        right = x0 - 6
-    maxw = (right - (bx0 + 14) - 8) * k
-    fnt = _ofont("regular", 13 * k)
-    while phase and d.textlength(phase, font=fnt) > maxw and len(phase) > 2:
-        phase = phase[:-2] + "…"
-    d.text(((bx0 + 14) * k, (by0 + bh / 2) * k), phase, font=fnt, fill=MUTED, anchor="lm")
-    return layer.resize((W, H), Image.LANCZOS), btns
+    def _wheel(self, e):
+        if not self._scrolls:
+            return
+        d = -1 if (getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0) else 1
+        top = self._canvas.yview()[0]                          # trois lignes par cran, en fraction de la liste
+        self._canvas.yview_moveto(max(0.0, min(1.0, top + d * 3 * self._row_h / self._total)))
+
+    @staticmethod
+    def outside_click(e):
+        cur = NxOptionMenu._open
+        if cur is not None and not _inside(e.widget, cur.menu):   # le clic sur le bouton gère lui-même
+            cur.close()
+
+    @staticmethod
+    def escape(e):
+        if NxOptionMenu._open is not None:
+            NxOptionMenu._open.close()
+
+    @staticmethod
+    def moved(e):
+        cur = NxOptionMenu._open
+        if cur is not None and e.widget is cur._top:          # fenêtre déplacée ou redimensionnée
+            cur.close()
+
+    def _pick(self, value):
+        menu = self.menu
+        self.close()
+        menu._dropdown_callback(value)
+
+    def close(self):
+        if NxOptionMenu._open is self:
+            NxOptionMenu._open = None
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+
+
+def _inside(w, anchor):
+    s, a = str(w), str(anchor)
+    return s == a or s.startswith(a + ".")
+
+
+def _hook_toplevel(top):
+    """Une fois par fenêtre : un clic ailleurs, Échap ou un déplacement ferment la liste ouverte.
+    Liaisons ajoutées avec add="+" et jamais défaites : défaire une liaison Tk peut effacer
+    d'autres gestionnaires de la même fenêtre (ex. <Configure> de la fenêtre principale)."""
+    if getattr(top, "_nx_drop_hooked", False):
+        return
+    top._nx_drop_hooked = True
+    top.bind("<Button-1>", _DropdownPopup.outside_click, add="+")
+    top.bind("<Escape>", _DropdownPopup.escape, add="+")
+    top.bind("<Configure>", _DropdownPopup.moved, add="+")
+
+
+class NxOptionMenu(ctk.CTkOptionMenu):
+    """CTkOptionMenu avec sa propre liste (voir _DropdownPopup). `_nx_icons` : {valeur: image}."""
+    _open = None                                   # la liste ouverte (une seule à la fois)
+
+    def __init__(self, *a, **kw):
+        self._nx_icons = {}
+        super().__init__(*a, **kw)
+
+    def _open_dropdown_menu(self):
+        if NxOptionMenu._open is not None:         # second clic (sur ce bouton ou un autre) : on referme
+            NxOptionMenu._open.close()
+            return
+        NxOptionMenu._open = _DropdownPopup(self)
+
+    def destroy(self):
+        cur = NxOptionMenu._open
+        if cur is not None and cur.menu is self:
+            cur.close()
+        super().destroy()
 
 
 def small_button(master, text, command, primary=False, danger=False, width=96, bg=None):
@@ -703,7 +806,7 @@ class App:
         except OSError as exc:
             self.log(f"Could not save settings: {exc}")
 
-    def switch(self, master, container, key, text="", command=None):
+    def switch(self, master, container, key, text="", command=None, small=False):
         """Interrupteur : rond à l'intérieur d'un rail un peu plus grand (le réglage par défaut
         de CustomTkinter fait déborder le rond du rail, ce qui avait l'air buggé)."""
         var = tk.BooleanVar(value=bool(container.get(key)))
@@ -719,12 +822,24 @@ class App:
             self.schedule_save()
             if command:
                 command()
+        # button_length=0 (auto) : un button_length explicite étire le bouton
+        # sur tout le rail (blanc intégral) ; rail large = segment coloré visible.
+        # small=True : interrupteurs secondaires (loot), plus petits que les on/off principaux.
+        # largeur = rail + texte mesuré (une largeur fixe rognait les libellés longs)
+        sw_w = 52 if small else 84
+        if text:
+            fnt = font(13 if small else 14)
+            need = sw_w + 10 + int(fnt.measure(text)) + 4
+            total = max(need, 150 if small else 220)
+        else:
+            total = 52 if small else 84
         sw = ctk.CTkSwitch(master, text=text, variable=var, onvalue=True, offvalue=False,
-                           width=100 if text else 46, switch_width=42, switch_height=24,
-                           corner_radius=12, border_width=3, button_length=0,
+                           width=total,
+                           switch_width=sw_w, switch_height=28 if small else 36,
+                           corner_radius=14 if small else 18, border_width=3, button_length=0,
                            command=changed, progress_color=HONEY, button_color=KNOB,
                            button_hover_color=KNOB_HOVER, fg_color=BORDER_2, text_color=TEXT,
-                           font=font(13))
+                           font=font(13 if small else 14))
         holder.append(sw)
         paint()
         return sw
@@ -738,7 +853,7 @@ class App:
             if command:
                 command()
         bg = bg or CARD_2
-        return ctk.CTkOptionMenu(master, values=values, variable=var, command=changed, width=width,
+        return NxOptionMenu(master, values=values, variable=var, command=changed, width=width,
                                  height=32, corner_radius=R_CTRL, fg_color=bg, button_color=bg,
                                  button_hover_color=BORDER_2, text_color=TEXT, font=font(13),
                                  dropdown_fg_color=CARD_2, dropdown_hover_color=BORDER,
@@ -763,7 +878,7 @@ class App:
         ctk.set_appearance_mode(APPEARANCE)
         self.root.title(f"{APP_TITLE} v{APP_VERSION}")
         self.root.geometry("1180x760")
-        self.root.minsize(1140, 680)
+        self.root.minsize(720, 540)   # petit mode : les onglets passent sous la barre (voir _relayout_nav)
         self.root.configure(fg_color=BG)
         try:
             self._icon_photo = ImageTk.PhotoImage(app_icon().resize((128, 128), Image.LANCZOS))
@@ -779,13 +894,15 @@ class App:
         top = ctk.CTkFrame(self.root, fg_color="transparent")
         top.pack(fill="x", padx=16, pady=(12 if FESTIVE else 16, 0))
         brand = ctk.CTkFrame(top, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
-        brand.pack(side="left")
+        brand.grid(row=0, column=0, sticky="w")
+        self._brand = brand
         self._logo_img = ctk.CTkImage(round_image(app_icon(), 64), size=(32, 32))
         ctk.CTkLabel(brand, image=self._logo_img, text="").pack(side="left", padx=(10, 8), pady=6)
         label(brand, "Natrux", 15, TEXT, True).pack(side="left", padx=(0, 16))
 
         right = ctk.CTkFrame(top, fg_color="transparent")
-        right.pack(side="right")
+        right.grid(row=0, column=2, sticky="e")
+        self._right = right
         pill = ctk.CTkFrame(right, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
         pill.pack(side="left", padx=(0, 8))
         self._state_pill = pill
@@ -806,7 +923,8 @@ class App:
         self._shown_running = False
 
         nav = ctk.CTkFrame(top, fg_color=CARD, corner_radius=22, border_width=1, border_color=BORDER)
-        nav.pack(side="left", expand=True)
+        top.grid_columnconfigure(1, weight=1)
+        nav.grid(row=0, column=1, sticky="ew", padx=(12, 12))
         self._nav_last = {}                            # onglet -> dernière page ouverte
         for i, (title, keys) in enumerate(self.NAV):
             b = ctk.CTkButton(nav, text=title, width=20, height=34, corner_radius=17, font=font(13, True),
@@ -815,6 +933,10 @@ class App:
             # assez loin du bord arrondi : sinon les coins carrés du bouton dépassent (thèmes clairs)
             b.pack(side="left", padx=(9 if i == 0 else 0, 9 if i == len(self.NAV) - 1 else 0), pady=5)
             self.nav_buttons[title] = b
+        self._top = top
+        self._nav = nav
+        self._navrow = None
+        self._nav_wide = True
 
         if FESTIVE:                                    # thème Beesmas : guirlande sous la barre
             lights = tk.Canvas(self.root, height=16, bg=BG, highlightthickness=0, bd=0)
@@ -824,6 +946,7 @@ class App:
         # ---- zone principale ----
         main = ctk.CTkFrame(self.root, fg_color=BG, corner_radius=0)
         main.pack(fill="both", expand=True)
+        self._main_frame = main
         self.title_row = ctk.CTkFrame(main, fg_color="transparent")
         self.title_row.pack(fill="x", padx=32, pady=(22, 2))
         self.page_icon = ctk.CTkLabel(self.title_row, text="")       # image du jeu, si tu en as
@@ -835,21 +958,31 @@ class App:
         self.page_sub = label(titles, "", 14)
         self.page_sub.pack(anchor="w")
         self._titles_box = titles
-        # sous-onglets des pages regroupées (Collect : Collect/Kill · Beesmas…)
-        self._subnavs, self._sub_buttons = {}, {}
+        # sous-pages regroupées (Boost/Planters, Collect/Beesmas) : les gros titres
+        # cliquables (icône + nom) dans la barre de titre font office de bascule —
+        # l'ancien petit interrupteur en haut à droite a disparu.
+        self._bigtabs = {}
         names = {key: title for key, title, _ in self.PAGES}
         for title, keys in self.NAV:
             if len(keys) < 2:
                 continue
-            box = ctk.CTkFrame(self.title_row, fg_color=CARD, corner_radius=22, border_width=1,
-                               border_color=BORDER)
-            for i, key in enumerate(keys):
-                b = ctk.CTkButton(box, text=names[key], width=20, height=34, corner_radius=17,
-                                  font=font(13, True), fg_color="transparent", hover_color=CARD_2,
-                                  text_color=MUTED, command=lambda k=key: self.show_page(k))
-                b.pack(side="left", padx=(9 if i == 0 else 0, 9 if i == len(keys) - 1 else 0), pady=5)
-                self._sub_buttons[key] = b
-            self._subnavs[title] = box
+            row = ctk.CTkFrame(titles, fg_color="transparent")
+            tabs = {}
+            for k in keys:
+                cell = ctk.CTkFrame(row, fg_color="transparent")
+                cell.pack(side="left", padx=(0, 22))
+                ic = ctk.CTkLabel(cell, text="")
+                ic.pack(side="left", padx=(0, 8))
+                img = game_icon(f"page:{k}", 128)
+                if img is not None:
+                    ic.configure(image=ctk.CTkImage(img, size=(40, 40)))
+                lb = label(cell, names[k], 34, TEXT, True)
+                lb.pack(side="left")
+                for w in (cell, ic, lb):
+                    w.bind("<Button-1>", lambda e, kk=k: self.show_page(kk))
+                    w.configure(cursor="hand2")
+                tabs[k] = (ic, lb)
+            self._bigtabs[title] = (row, tabs)
 
         # ---- pages ----
         self.content = ctk.CTkFrame(main, fg_color="transparent")
@@ -877,6 +1010,7 @@ class App:
             self.pages[key] = frame
         self.current_page = None
         self._wheel_acc = 0.0
+        self._wheel_last = None      # (instant, sens, type) : dédoublonne Button-4/5 ↔ MouseWheel
         # Molette : CustomTkinter n'écoute que <Button-4>/<Button-5> sous Linux, alors que
         # Tk 8.7/9 (Python 3.13+ sur Fedora/Nobara) envoie <MouseWheel> : les pages ne
         # défilaient pas. On gère les deux nous-mêmes (remplace les gestionnaires de CTk).
@@ -884,12 +1018,34 @@ class App:
             self.root.bind_all(seq, self._on_wheel)
         self._last_size = None
         self.root.bind("<Configure>", self._on_root_resize, add="+")
+        self.root.after(200, lambda: self._relayout_nav(self.root.winfo_width()))
 
     def scroll_frame(self, master):
         f = ctk.CTkScrollableFrame(master, fg_color="transparent", scrollbar_button_color=CARD_2,
                                    scrollbar_button_hover_color=BORDER)
+        # Linux : CTk ne met pas yscrollincrement (0) → « 1 unité » de canvas vaut
+        # alors ~44 px et un cran de molette sautait de 60 unités = presque toute la page.
+        f._parent_canvas.configure(yscrollincrement=1)
         self.scrollables.append(f)
         return f
+
+    def _relayout_nav(self, width):
+        """Fenêtre étroite : les onglets descendent sous la barre du haut au lieu d'être
+        masqués par l'état et les boutons Start/Pause/Stop (grille dans le même parent)."""
+        if not getattr(self, "_nav", None) or not width:
+            return
+        need = (self._brand.winfo_reqwidth() + self._right.winfo_reqwidth()
+                + self._nav.winfo_reqwidth() + 48)
+        wide = width >= need
+        if wide == self._nav_wide:
+            return
+        self._nav_wide = wide
+        self._nav.grid_forget()
+        if wide:
+            self._nav.grid(row=0, column=1, sticky="ew", padx=(12, 12))
+        else:
+            self._nav.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        self._schedule_repaint()
 
     def _on_root_resize(self, event):
         if event.widget is not self.root:
@@ -897,6 +1053,7 @@ class App:
         size = (event.width, event.height)
         if size != self._last_size:
             self._last_size = size
+            self._relayout_nav(event.width)
             self._schedule_repaint()
 
     def _schedule_repaint(self, *_):
@@ -927,22 +1084,37 @@ class App:
         if target is None:                      # Log (zone de texte), barre latérale, en-tête…
             return
         canvas = target._parent_canvas
-        if event.num == 4:
-            steps = -1
-        elif event.num == 5:
-            steps = 1
+        if event.num in (4, 5):
+            steps = -1 if event.num == 4 else 1
+            kind = "btn"
         else:
             delta = event.delta or 0
+            if not delta:
+                return
+            kind = "wheel"
             self._wheel_acc += -delta if sys.platform == "darwin" else -delta / 120
             steps = int(self._wheel_acc)
             self._wheel_acc -= steps
-        if not steps or canvas.yview() == (0.0, 1.0):
+        if not steps:
             return
-        try:
-            inc = float(canvas.cget("yscrollincrement")) or 1.0
-        except (tk.TclError, ValueError):
-            inc = 1.0
-        canvas.yview_scroll(steps * max(1, round(60 / inc)), "units")   # ~60 px par cran
+        # Tk livre souvent les deux pour un même cran (<Button-5> physique et
+        # <MouseWheel> virtuel, delta ±120) : n'en appliquer qu'un sur deux.
+        now = time.monotonic()
+        sign = 1 if steps > 0 else -1
+        last = getattr(self, "_wheel_last", None)
+        if last and last[2] != kind and last[1] == sign and now - last[0] < 0.1:
+            return "break"
+        self._wheel_last = (now, sign, kind)
+        if canvas.yview() == (0.0, 1.0):
+            return
+        bbox = canvas.bbox("all")
+        if not bbox:
+            return
+        total = bbox[3] - bbox[1]
+        if total <= canvas.winfo_height():
+            return
+        top = canvas.yview()[0]
+        canvas.yview_moveto(max(0.0, min(1.0, top + steps * 60 / total)))   # ~60 px par cran
         return "break"
 
     def show_page(self, key):
@@ -955,22 +1127,30 @@ class App:
         self._raise(self.pages[key])
         group = next(t for t, keys in self.NAV if key in keys)
         self._nav_last[group] = key
-        for name, b in [*self.nav_buttons.items(), *self._sub_buttons.items()]:
-            active = name in (group, key)
+        for name, b in self.nav_buttons.items():
+            active = name == group
             b.configure(hover_color=SEL_HOVER if active else CARD_2, fg_color=SEL if active else "transparent",
                         text_color=ON_SEL if active else MUTED)
-        for t, box in self._subnavs.items():
-            if t == group:
-                box.pack(side="right")
+        big = self._bigtabs.get(group)
+        for g, (row, tabs) in self._bigtabs.items():
+            if g == group:
+                row.pack(anchor="w", pady=(0, 2), before=self.page_sub)
+                self.page_title.pack_forget()
+                for k, (_ic, lb) in tabs.items():
+                    lb.configure(text_color=TEXT if k == key else MUTED)
             else:
-                box.pack_forget()
+                row.pack_forget()
+        if not big:
+            self.page_title.pack(anchor="w", before=self.page_sub)
         _, title, sub = next(p for p in self.PAGES if p[0] == key)
         self.page_title.configure(text=title)
         self.page_sub.configure(text=sub)
         if key not in self._page_icons:
             img = game_icon(f"page:{key}", 128)
             self._page_icons[key] = ctk.CTkImage(img, size=(64, 64)) if img is not None else None
-        if self._page_icons[key] is not None:
+        if big:
+            self.page_icon.pack_forget()           # les gros titres ont leurs icônes
+        elif self._page_icons[key] is not None:
             self.page_icon.configure(image=self._page_icons[key])
             self.page_icon.pack(side="left", padx=(0, 16), before=self._titles_box)
         else:
@@ -1059,15 +1239,20 @@ class App:
         live = tile(0, 1, 7, LIVE_BG)
         live.configure(height=196)
         self.live_tile = live
-        self.live_placeholder = label(live, "The live game view shows here in background mode\n"
-                                            "(Settings → Background).", 13, MUTED, justify="center")
+        # Rien ne recouvre l'image : étiquettes au-dessus, barre d'état en dessous, et l'image du jeu
+        # (16:9) entre les deux, entière (jamais rognée), centrée.
+        tags = ctk.CTkFrame(live, fg_color="transparent")
+        tags.pack(side="top", fill="x", padx=14, pady=(12, 6))
+        bar = ctk.CTkFrame(live, fg_color=BG, corner_radius=16, border_width=1, border_color=BORDER)
+        bar.pack(side="bottom", fill="x", padx=14, pady=(6, 12))
+        self.live_stage = ctk.CTkFrame(live, fg_color="transparent", corner_radius=0)
+        self.live_stage.pack(side="top", fill="both", expand=True, padx=8, pady=0)
+        self.live_placeholder = label(self.live_stage, "The live game view shows here in background mode\n"
+                                                       "(Settings → Background).", 13, MUTED, justify="center")
         self.live_placeholder.place(relx=0.5, rely=0.5, anchor="center")
-        self.live_img = tk.Label(live, bg=LIVE_BG, bd=0, highlightthickness=0)
+        self.live_img = tk.Label(self.live_stage, bg=LIVE_BG, bd=0, highlightthickness=0)
         self._live_photo = None
         self._live_on = False
-        tags = ctk.CTkFrame(live, fg_color="transparent")
-        self._live_overlays = [tags]
-        tags.place(x=16, y=16)
         ctk.CTkLabel(tags, text="●  LIVE", font=font(11, True), text_color=TEXT, fg_color=BG, corner_radius=13,
                      height=26, width=70).pack(side="left", padx=(0, 6))
         self.live_res = ctk.CTkLabel(tags, text=self._live_res_text(None),
@@ -1078,25 +1263,11 @@ class App:
         self.live_speed = ctk.CTkLabel(tags, text="", font=font(11, True), text_color=ON_HONEY,
                                        fg_color=HONEY, corner_radius=13, height=26)
         self._live_speed_text = None
-        bar = ctk.CTkFrame(live, fg_color=BG, corner_radius=16, border_width=1, border_color=BORDER)
-        self._live_overlays.append(bar)
-        bar.place(relx=0.5, rely=1, y=-16, anchor="s", relwidth=0.95)
         self.live_phase = label(bar, "Ready", 13, MUTED, anchor="w")
         self.live_phase.pack(side="left", padx=14, pady=10, fill="x", expand=True)
         small_button(bar, "Full log", lambda: self.open_settings("Log"), width=80, bg=CARD_2
                      ).pack(side="right", padx=8)
         small_button(bar, "Pop out", self.open_viewer, width=80, bg=CARD_2).pack(side="right")
-        # Quand l'image du jeu est là, ces étiquettes et la barre sont dessinées DANS l'image
-        # (Tk ne sait pas faire de transparence : sinon des rectangles noirs les entourent).
-        self._overlay_place = {tags: dict(x=16, y=16),
-                               bar: dict(relx=0.5, rely=1, y=-16, anchor="s", relwidth=0.95)}
-        self._overlay_spec = None
-        self._overlay_cache = (None, None)
-        self._live_btns = {}
-        self._live_hover = None
-        self.live_img.bind("<Button-1>", self._live_click)
-        self.live_img.bind("<Motion>", self._live_motion)
-        self.live_img.bind("<Leave>", lambda e: self._live_motion(None))
 
         # -- sac et miel par heure, l'un sur l'autre
         side = ctk.CTkFrame(rows[1], fg_color="transparent")
@@ -1314,12 +1485,7 @@ class App:
         """Icône de chaque champ dans la liste déroulante."""
         if not hasattr(self, "_menu_photos"):
             self._menu_photos = {f: ImageTk.PhotoImage(field_icon(f, 22)) for f in C.FIELDS}
-        try:
-            dd = menu._dropdown_menu
-            for idx, f in enumerate(C.FIELDS):
-                dd.entryconfigure(idx, image=self._menu_photos[f], compound="left")
-        except (AttributeError, tk.TclError):
-            pass
+        menu._nx_icons = self._menu_photos
 
     def _field_changed(self, i):
         slot = self.cfg["field_slots"][i]
@@ -1677,7 +1843,7 @@ class App:
             box.pack(side="left", padx=4, pady=6)
             label(box, name, 13, TEXT, True).pack(anchor="w")
             label(box, f"every {respawn // 60} min", 11).pack(anchor="w")
-            self.switch(tile, st, "loot", "Loot").pack(side="right", padx=10)
+            self.switch(tile, st, "loot", "Loot", small=True).pack(side="right", padx=10)
         row = ctk.CTkFrame(card.body, fg_color="transparent")
         row.pack(fill="x", pady=(10, 0))
         label(row, "Monster respawn bonus (%)", 12).pack(side="left")
@@ -2008,7 +2174,7 @@ class App:
             small_button(r, "‹", lambda n=i: self._planter_cycle_step(n, -1), width=28).pack(side="right")
             self.planter_cycle_labels.append(lab)
         ctk.CTkFrame(inner, fg_color=BORDER, height=1).pack(fill="x", pady=10)
-        self.switch(inner, pc, "loot", "Gather planter loot").pack(anchor="w")
+        self.switch(inner, pc, "loot", "Gather planter loot", small=True).pack(anchor="w")
         ctk.CTkFrame(inner, fg_color=BORDER, height=1).pack(fill="x", pady=10)
         hr = ctk.CTkFrame(inner, fg_color="transparent")
         hr.pack(fill="x")
@@ -2174,7 +2340,7 @@ class App:
         label(self.plus_interval_row, "hours", 12, TEXT).pack(side="left")
         self.plus_harvest_help = label(ht, "", 11, justify="left", wraplength=330)
         self.plus_harvest_help.pack(anchor="w", pady=(6, 0))
-        self.switch(ht, pc, "loot", "Gather planter loot").pack(anchor="w", pady=(10, 0))
+        self.switch(ht, pc, "loot", "Gather planter loot", small=True).pack(anchor="w", pady=(10, 0))
         now = tile(1, "Planted now", row=1, colspan=2)
         self._planted_now(now)
         self._plus_refresh_controls()
@@ -3084,7 +3250,7 @@ class App:
         wrap = ctk.CTkFrame(page, fg_color="transparent")
         wrap.pack(fill="both", expand=True)
         side = ctk.CTkFrame(wrap, fg_color=CARD, corner_radius=R_TILE, border_width=1, border_color=BORDER,
-                            width=210)
+                            width=250)
         side.pack(side="left", fill="y", padx=(12, 6), pady=6)
         side.pack_propagate(False)
         body = ctk.CTkFrame(wrap, fg_color="transparent")
@@ -3388,8 +3554,6 @@ class App:
                 self._live_on = False
                 self.live_img.place_forget()
                 self.live_placeholder.place(relx=0.5, rely=0.5, anchor="center")
-                for w in self._live_overlays:
-                    w.place(**self._overlay_place[w])
         self.root.after(1000, self._preview_tick)
 
     def _preview_error(self, err):
@@ -3453,7 +3617,7 @@ class App:
 
     # ---------------- mode arrière-plan ----------------
     # ---------------- fenêtre « vue du jeu » (mode arrière-plan sans fenêtre) ----------------
-    VIEWER_FPS = (10, 20, 30, 60)
+    VIEWER_FPS = (10, 20, 30)   # 30 = cadence de la capture partagée avec la détection
 
     def open_viewer(self):
         """Fenêtre redimensionnable qui montre le jeu en direct. On ne peut pas cliquer dedans :
@@ -3514,8 +3678,7 @@ class App:
                     self._stream_size = frame.size
                     out = {}
                     if "live" in want:
-                        out["live"] = self._draw_live_overlay(
-                            self._rounded_live(ImageOps.fit(frame, want["live"], Image.BILINEAR)))
+                        out["live"] = self._rounded_live(ImageOps.contain(frame, want["live"], Image.BILINEAR))
                     if "viewer" in want:
                         out["viewer"] = ImageOps.contain(frame, want["viewer"], Image.BILINEAR)
                     if "log" in want:
@@ -3525,7 +3688,9 @@ class App:
                 except Exception as exc:  # noqa: BLE001
                     self._stream_err = f"{type(exc).__name__}: {exc}"
                     time.sleep(0.5)
-                fps = self.cfg.get("viewer_fps", 30) or 30
+                # La capture partage sa mémoire à 30 im/s (_next_frame) : au-delà,
+                # la vue ne ferait que renvoyer la même image en double.
+                fps = min(int(self.cfg.get("viewer_fps", 30) or 30), 30)
                 time.sleep(max(0.0, 1.0 / fps - (time.monotonic() - started)))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -3561,50 +3726,13 @@ class App:
         else:
             self.live_speed.pack_forget()
 
-    def _draw_live_overlay(self, img):
-        """Étiquettes (LIVE, résolution, vitesse) et barre du bas, dessinées dans l'image du jeu
-        (fil du flux). Le calque est gardé tant que rien ne change."""
-        spec = self._overlay_spec
-        if spec is None:
-            return img
-        key = (img.size, spec)
-        cached_key, layer = self._overlay_cache
-        if cached_key != key:
-            layer, btns = live_overlay_layer(img.size, *spec)
-            self._overlay_cache = (key, layer)
-            self._live_btns = btns
-        out = img.convert("RGBA")
-        out.alpha_composite(layer)
-        return out.convert("RGB")
-
-    def _live_hit(self, event):
-        if event is None:
-            return None
-        for name, (x0, y0, x1, y1) in self._live_btns.items():
-            if x0 <= event.x <= x1 and y0 <= event.y <= y1:
-                return name
-        return None
-
-    def _live_motion(self, event):
-        hit = self._live_hit(event)
-        if hit != self._live_hover:
-            self._live_hover = hit
-            self.live_img.configure(cursor="hand2" if hit else "")
-
-    def _live_click(self, event):
-        hit = self._live_hit(event)
-        if hit == "pop":
-            self.open_viewer()
-        elif hit == "log":
-            self.open_settings("Log")
-
     def _rounded_live(self, img):
         """Coins arrondis de l'image dans la tuile (masque gardé tant que la taille ne change pas)."""
         size, mask = self._live_mask
         if size != img.size:
             mask = Image.new("L", img.size, 0)
             ImageDraw.Draw(mask).rounded_rectangle([0, 0, img.size[0] - 1, img.size[1] - 1],
-                                                   radius=R_TILE - 2, fill=255)
+                                                   radius=12, fill=255)
             self._live_mask = (img.size, mask)
         out = Image.new("RGB", img.size, BG)
         out.paste(img, (0, 0), mask)
@@ -3614,7 +3742,7 @@ class App:
         want = {}
         ready = background.session().ready
         if getattr(self, "current_page", None) == "gather":
-            want["live"] = (max(self.live_tile.winfo_width() - 4, 64), max(self.live_tile.winfo_height() - 4, 36))
+            want["live"] = (max(self.live_stage.winfo_width(), 64), max(self.live_stage.winfo_height(), 36))
         elif getattr(self, "current_page", None) == "settings" and self.settings_tabs.get() == "Log":
             want["log"] = (640, 360)
         v = getattr(self, "viewer", None)
@@ -3639,18 +3767,12 @@ class App:
             if not self._live_on:
                 self.live_placeholder.place_forget()
                 self.live_img.place(relx=0.5, rely=0.5, anchor="center")
-                # au-dessus du fond dessiné de la tuile, sous les étiquettes et la barre du bas
                 self.live_img.lift()
-                for w in self._live_overlays:
-                    w.place_forget()
                 self._live_on = True
         if ready and "log" in out:
             self._show_preview(out["log"])
         self._update_live_speed()
         self._update_live_res(ready)
-        if getattr(self, "live_phase", None) is not None:
-            self._overlay_spec = (self.live_phase.cget("text"), self.live_res.cget("text"),
-                                  self._live_speed_text or "", self._live_hover)
         if viewer_open and "viewer" in out:
             img = out["viewer"]
             photo = self._viewer_photo
