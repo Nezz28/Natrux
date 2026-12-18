@@ -873,12 +873,38 @@ class Engine(threading.Thread):
         self._at_spawn = False
         self.press_reset()
 
+    def _close_reset_popup(self):
+        """Ferme une fenêtre centrée avec un bouton de fermeture (tutoriel…) avant d'envoyer les
+        touches du reset : elle les absorberait."""
+        if not self.vision.available():
+            return
+        f = self.frame()
+        pos = self.vision.blocking_close_button(f)
+        if pos is None:
+            return
+        for _ in range(2):
+            self.mouse_move(pos[0] - 3, pos[1])
+            self.wait(0.1)
+            if self.mouse_move(*pos):
+                self.kb.click(0.15)
+            self.wait(0.7)
+            f = self.frame()
+            if f is None:
+                continue
+            pos = self.vision.blocking_close_button(f)
+            if pos is None:
+                self.mouse_move(350, self.vision.oy(f) + 100)
+                self.log("Closed a blocking game window before reset.")
+                return
+        raise RuntimeError("A blocking game window did not close; cannot reset safely.")
+
     def press_reset(self):
         """Échap, R, Entrée, puis attente du respawn. Sous Sober le menu s'ouvre avec une
         animation : on laisse plus de temps entre les touches, et si le menu est resté
         ouvert (touches perdues), on le ferme et on recommence."""
         kd = (250 + self.cfg["key_delay"]) / 1000
         for attempt in range(3):
+            self._close_reset_popup()
             f = self.frame() if self.vision.available() else None
             was_home = f is None or self.vision.at_hive(f)
             self.tap("menu", 0.05)
@@ -921,7 +947,7 @@ class Engine(threading.Thread):
         return find(area, template("claimhive"), 2) is not None
 
     def has_hive(self):
-        """Après un reset : à sa ruche = on a une ruche ; au point de départ commun = pas de ruche."""
+        """Verify ownership at respawn; an unrecognized spawn is not proof of a hive."""
         self.raw_reset()
         f = self.frame()
         if f is None or self.vision.at_hive(f):
@@ -931,7 +957,15 @@ class Engine(threading.Thread):
 
     def _take(self, slot):
         self.tap("interact", 0.1)
-        self.wait(1)
+        deadline = self.clock + 3
+        while True:
+            f = self.frame()
+            if f is not None and self.vision.at_hive(f):
+                break
+            if self.clock >= deadline:
+                self.log(f"Hive slot {slot}: no ownership prompt after claiming.")
+                return False
+            self.wait(0.2)
         old = int(self.cfg.get("hive_slot", 0))
         self.cfg["hive_slot"] = slot
         self.save_cfg()
@@ -952,8 +986,8 @@ class Engine(threading.Thread):
             self.send_keys(f"{{{self.k('zoom_out')} 8}}")
             self.walk_slot_move(preferred)
             self.wait(0.5)
-            if self.claim_prompt():
-                return self._take(preferred)
+            if self.claim_prompt() and self._take(preferred):
+                return True
             # 2) on longe les ruches 1 → 6 et on prend la première libre
             self.raw_reset()
             self.send_keys(f"{{{self.k('zoom_out')} 8}}")
@@ -962,8 +996,8 @@ class Engine(threading.Thread):
                 if slot > 1:
                     self.nm_walk(9.2, "left")
                 self.wait(0.5)
-                if self.claim_prompt():
-                    return self._take(slot)
+                if self.claim_prompt() and self._take(slot):
+                    return True
             self.log(f"No free hive found (try {attempt + 1}).")
         self.log("[!] Couldn't claim a hive: claim one yourself, then press F1 again.")
         return False
@@ -1007,6 +1041,7 @@ class Engine(threading.Thread):
         self.kb.release_all()
         self.close_bee_card()
         if self.hive_confirmed and not force:
+            self._close_reset_popup()
             self.dlog("Already at the hive: no reset needed.")
             if convert:
                 self.convert()
@@ -1027,16 +1062,34 @@ class Engine(threading.Thread):
                 else:
                     self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
                 break
-            f = self.frame()
             mode = self.cfg.get("spawn_mode", "auto")
-            spawn = (mode == "spawn") or (mode == "auto" and f is not None
-                                           and not self.vision.at_hive(f) and self.detect_spawn())
-            if spawn:
+            f = self.frame()
+            # nm_Reset (Natro) : si !atHive() && nm_DetectSpawn() -> ZoomOut 8 +
+            # spawnMoveTo(slot), puis confirmation atHive() ; sinon
+            # nm_SetHiveCameraDirection(4). Adaptation Sober : le bitmap colhey
+            # d'origine (capture Windows, fond animé inclus) ne matchait jamais
+            # sous Sober ; recapturé depuis une frame Sober (texte seul), et la
+            # confirmation utilise at_hive() (colhey OU makehoney/collectpollen,
+            # qui matchent aussi sous Sober) — flux de Natro inchangé.
+            # Les modes "spawn"/"hive" sont des ajouts Natrux (sans vision complète).
+            if mode == "spawn":
                 self.send_keys(f"{{{self.k('zoom_out')} 8}}")
                 self.walk_slot_move()
                 self.wait(0.5)
-                break
-            if self.set_hive_camera_direction(4):
+                f = self.frame()
+                if f is not None and self.vision.at_hive(f):
+                    break
+            elif mode == "hive":
+                if self.set_hive_camera_direction(4):
+                    break
+            elif f is not None and not self.vision.at_hive(f) and self.detect_spawn():
+                self.send_keys(f"{{{self.k('zoom_out')} 8}}")
+                self.walk_slot_move()
+                self.wait(0.5)
+                f = self.frame()
+                if f is not None and self.vision.at_hive(f):
+                    break
+            elif self.set_hive_camera_direction(4):
                 break
             self.log("Hive not detected after the reset, trying again.")
             self.debug_shot("hive")
@@ -1591,6 +1644,7 @@ class Engine(threading.Thread):
             # trajets suivants partent ainsi du même endroit qu'avec Natro
             passed, dist = False, 0.0
             v, t = self.current_speed(), self.clock
+            first = self.frame()
             self.kb.down(self.key(way))
             try:
                 while dist < 4 * tiles:
@@ -1608,8 +1662,19 @@ class Engine(threading.Thread):
                         v, t = v2, t2
             finally:
                 self.kb.up(self.key(way))
-            self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} ({dist / 4:.0f} tiles)")
+            # mouvement réellement vu à l'écran : ~0 = bloqué contre un décor (la distance ci-dessus
+            # est calculée au temps et à la vitesse, pas mesurée)
+            moved = self._view_change(first, self.frame())
+            self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} "
+                      f"({dist / 4:.0f} tiles timed, view moved {moved:.0f})")
         return False
+
+    @staticmethod
+    def _view_change(a, b):
+        """Écart moyen (0-255) entre deux images réduites ; 0 si l'une manque."""
+        if a is None or b is None or a.shape != b.shape:
+            return 0.0
+        return float(abs(a[::24, ::24, :3].astype("float32") - b[::24, ::24, :3].astype("float32")).mean())
 
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
