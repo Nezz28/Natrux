@@ -129,23 +129,18 @@ def _honey_digits(yellow):
             x += 1
     if not comps:
         return None
-    main = [comps[0]]                     # le nombre lui-même, pas le « (+5,694/sec) » à droite
-    for c in comps[1:]:
-        if c[0] - main[-1][1] > 10:
-            break
-        main.append(c)
-    tall = [c for c in main if c[3] - c[2] > 5]
+    tall = [c for c in comps if c[3] - c[2] > 5]
     if not tall:
         return None
     top, bot = min(c[2] for c in tall), max(c[3] for c in tall)
-    commas = [c[0] for c in main if c[2] >= top + (bot - top) * 0.6 and c[1] - c[0] <= 3]
+    commas = [c[0] for c in comps if c[2] >= top + (bot - top) * 0.6 and c[1] - c[0] <= 3]
     if not commas:
         return None
     p = (commas[1] - commas[0] - 4) / 3 if len(commas) >= 2 else 7.0     # pas entre deux chiffres
     if not 5 <= p <= 12:
         return None
     xs, k = [], 1
-    while k <= 3 and commas[0] - round(p * k) >= main[0][0] - 2:
+    while k <= 3 and commas[0] - round(p * k) >= comps[0][0] - 2:
         xs.insert(0, commas[0] - round(p * k))
         k += 1
     for cx in commas:
@@ -178,8 +173,15 @@ def read_honey(img):
         return None
     W = img.size[0]
     c = W // 2
-    crop = np.asarray(img.convert("RGB").crop((c - 245, 22, c - 10, 58))).astype(int)
+    crop = np.asarray(img.crop((c - 245, 22, c - 10, 58)).convert("RGB"), dtype=np.int16)
     yellow = np.clip((crop[..., 0] + crop[..., 1]) / 2 - crop[..., 2], 0, 255)   # texte jaune du miel
+    # Les deux lecteurs doivent ignorer le débit « (+5,694/sec) » après le total.
+    ink = np.flatnonzero((yellow > 70).any(axis=0))
+    if not ink.size:
+        return None
+    gaps = np.flatnonzero(np.diff(ink) > 11)
+    if gaps.size:
+        yellow = yellow[:, :ink[gaps[0]] + 6]
     try:
         v = _honey_digits(yellow)
     except (ValueError, IndexError):
@@ -187,7 +189,7 @@ def read_honey(img):
     if v is not None or not ocr_available():
         return v
     reads = []
-    for thr in (60, 80):
+    for thr in (60, 90):
         m = Image.fromarray(np.where(yellow > thr, 0, 255).astype("uint8"))
         m = m.resize((m.width * 4, m.height * 4), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1))
         reads.append(_ocr(m.point(lambda v: 0 if v < 128 else 255)))

@@ -178,71 +178,40 @@ def count_blocks(hay, rgb, variation, bw=22, bh=4, limit=None):
     return n if limit is None else min(n, limit)
 
 
-def natro_bag_percent(c):
-    """Pourcentage du sac à partir de la couleur de la barre (nm_backpackPercent de Natro)."""
-    r = c & 0xFF0000
-    gb = c & 0x00FFFF
-    if r <= 0x690000:
-        if r <= 0x4B0000:
-            if r <= 0x420000:
-                if r <= 0x410000 and gb <= 0x00FF80 and gb > 0x00FF86:
-                    return 0
-                if r > 0x410000 and gb <= 0x00FF80 and gb > 0x00FC85:
-                    return 5
-                return 0
-            if r <= 0x470000:
-                if r <= 0x440000 and gb <= 0x00FE85 and gb > 0x00F984:
-                    return 10
-                if r > 0x440000 and gb <= 0x00FB84 and gb > 0x00F582:
-                    return 15
-                return 0
-            if r > 0x470000 and gb <= 0x00F782 and gb > 0x00F080:
-                return 20
-            return 0
-        if r <= 0x5B0000:
-            if r <= 0x4F0000 and gb <= 0x00F280 and gb > 0x00EA7D:
-                return 25
-            if r <= 0x550000 and gb <= 0x00EC7D and gb > 0x00E37A:
-                return 30
-            if r > 0x550000 and gb <= 0x00E57A and gb > 0x00DA76:
-                return 35
-            return 0
-        if r <= 0x620000 and gb <= 0x00DC76 and gb > 0x00D072:
-            return 40
-        if r > 0x620000 and gb <= 0x00D272 and gb > 0x00C66D:
-            return 45
-        return 0
-    if r <= 0x9C0000:
-        if r <= 0x850000:
-            if r <= 0x7B0000:
-                if r <= 0x720000 and gb <= 0x00C86D and gb > 0x00BA68:
-                    return 50
-                if r > 0x720000 and gb <= 0x00BC68 and gb > 0x00AD62:
-                    return 55
-                return 0
-            if r > 0x7B0000 and gb <= 0x00AF62 and gb > 0x009E5C:
-                return 60
-            return 0
-        if r <= 0x900000 and gb <= 0x00A05C and gb > 0x008F55:
-            return 65
-        if r > 0x900000 and gb <= 0x009155 and gb > 0x007E4E:
-            return 70
-        return 0
-    if r <= 0xC40000:
-        if r <= 0xA90000 and gb <= 0x00804E and gb > 0x006C46:
-            return 75
-        if r <= 0xB60000 and gb <= 0x006E46 and gb > 0x005A3F:
-            return 80
-        if r > 0xB60000 and gb <= 0x005D3F and gb > 0x004637:
-            return 85
-        return 0
-    if r <= 0xD30000 and gb <= 0x004A37 and gb > 0x00322E:
-        return 90
-    if c == 0xF70017 or (r >= 0xE00000 and gb <= 0x002427 and gb > 0x001000):
-        return 100
-    if gb <= 0x00342E:
-        return 95
-    return 0
+_NATRO_BAG_WIDTH = 220
+
+
+def _natro_bag_track(row):
+    """Piste vide du sac : gris habituel ou teinte rouge assombrie par le jeu."""
+    if not row.size or int((row.max(axis=0) - row.min(axis=0)).max()) > 24:
+        return False
+    r, g, b = (float(v) for v in np.median(row, axis=0))
+    chroma = max(r, g, b) - min(r, g, b)
+    if not 30 <= (r + g + b) / 3 <= 180:
+        return False
+    return (2 <= chroma <= 22
+            or (45 <= r <= 180 and 20 <= r - g <= 70 and abs(g - b) <= 20))
+
+
+def _natro_bag_row_percent(row):
+    """Lit la largeur colorée de la barre, ou None si la ligne ne ressemble pas au HUD."""
+    if row.ndim != 2 or row.shape != (_NATRO_BAG_WIDTH, 3):
+        return None
+    row = row.astype(np.int16, copy=False)
+    steps = np.abs(np.diff(row, axis=0)).max(axis=1)
+    edge = int(steps.argmax())
+    if int(steps[edge]) >= 12:
+        fill, track = row[:edge + 1], row[edge + 1:]
+        if (len(track) and int((fill.max(axis=0) - fill.min(axis=0)).max()) <= 24
+                and _natro_bag_track(track)):
+            r, g, b = (float(v) for v in np.median(fill, axis=0))
+            if max(r, g, b) - min(r, g, b) >= 20:
+                return min(99, round((edge + 1) * 100 / _NATRO_BAG_WIDTH))
+    if int((row.max(axis=0) - row.min(axis=0)).max()) <= 24:
+        r, g, b = (float(v) for v in np.median(row, axis=0))
+        if r >= 80 and g <= r * 0.25 and b <= r * 0.25:
+            return 100
+    return 0 if _natro_bag_track(row) else None
 
 
 class Vision:
@@ -480,12 +449,19 @@ class Vision:
         return None
 
     def bag_natro(self, f):
-        W = f.shape[1]
-        x, y = W // 2 + 59 + 3, self.oy(f) + 6
-        if y >= f.shape[0] or x >= W:
+        if f is None:
             return None
-        r, g, b = (int(v) for v in f[y, x, :3])
-        return natro_bag_percent((r << 16) | (g << 8) | b)
+        H, W = f.shape[:2]
+        area = self.sub(f, W // 2, 0, 60, 100)
+        pos = find(area, template("toppollen"), 20)
+        if pos is None:
+            pos = find(area, template("toppollen"), 50)
+        if pos is None or not (5 <= pos[0] <= 20 and 8 <= pos[1] <= 90):
+            return None
+        x, y = W // 2 + 59, max(pos[1] - 14, 0) + 6
+        if y >= H or x + _NATRO_BAG_WIDTH > W:
+            return None
+        return _natro_bag_row_percent(f[y, x:x + _NATRO_BAG_WIDTH, :3])
 
 
 def _longest_run(idx, gap=3):
