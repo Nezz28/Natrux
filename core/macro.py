@@ -32,6 +32,10 @@ class CannonFailed(Exception):
     """Le bouton du canon reste introuvable : on passe à pied au lieu d'arrêter la macro."""
 
 
+class PortalFailed(Exception):
+    """Ne pas lancer le trajet de sortie tant qu'on est encore dans le QG bleu."""
+
+
 MIN_HOLD = 0.04            # durée minimale d'appui sur une touche (s)
 CAMERA_GAP = 0.15          # s entre deux rotations de caméra (Natro : SetKeyDelay 150 dans ses trajets)
 SEND_RE = re.compile(r"\{([^}]+)\}|([\^!+#]?)([^{}])")
@@ -685,6 +689,9 @@ class Engine(threading.Thread):
                          "this session (see settings/debug_cannon.png).")
                 self.reset_character(convert=False)
                 fn(natro.NatroCtx(self, self.natro_vars(extra)))
+        except PortalFailed as exc:
+            self.log(f"[!] Path {kind}-{name}: {exc} Stopping the walk back.")
+            return False
         finally:
             self._in_path = prev_path
             for a in ("forward", "back", "left", "right", "jump", "interact", "shift"):
@@ -731,6 +738,46 @@ class Engine(threading.Thread):
         if bool(state) != self.shift_locked:
             self.tap("shift")
             self.shift_locked = bool(state)
+
+    def enter_blue_portal(self):
+        """Fin commune de wf-bamboo et wf-blueflower, avant le trajet depuis la sortie."""
+        vision = self.vision.available()
+
+        def on_pad():
+            f = self.frame()
+            return f is not None and self.vision.blue_portal(f)
+
+        # Le trajet de Natro se centre avec Back 4 puis Left 3. Si l'on est
+        # déjà sur le socle, ces deux pas peuvent au contraire en faire sortir.
+        if not vision:
+            self.nm_walk(4, "back")
+            self.nm_walk(3, "left")
+        else:
+            self.wait(0.15)
+            for tiles, direction in ((4, "back"), (3, "left"), (1.5, "right"), (1.5, "right"),
+                                     (1.5, "forward"), (1.5, "forward"), (1, "forward")):
+                if on_pad():
+                    break
+                self.nm_walk(tiles, direction)
+                self.wait(0.15)
+
+        self.send_keys(f"{{{self.k('rot_right')} 2}}")
+        self.wait(0.2)
+        for _ in range(2):
+            if vision and not on_pad():
+                raise PortalFailed("Blue HQ: no portal prompt.")
+            self.tap("interact", 0.05)
+            self.wait(1.5)
+            if not vision:
+                return
+            f = self.frame()
+            if f is not None and self.vision.blue_portal(f):
+                continue
+            if f is None or not self.vision.in_game(f) or self.vision.e_prompt(f):
+                raise PortalFailed("Blue HQ: couldn't verify portal exit.")
+            self.dlog("Blue HQ: portal crossed.")
+            return
+        raise PortalFailed("Blue HQ: portal still active after two attempts.")
 
     def goto_cannon(self, ctx):
         """nm_gotoCannon : avance jusqu'à voir le bouton du canon."""

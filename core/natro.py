@@ -307,5 +307,8 @@ class NatroCtx:
     def nm_gotocannon(self):
         self._e.goto_cannon(self)
 
+    def nm_enterblueportal(self):
+        self._e.enter_blue_portal()
+
     def nm_reset(self):
         self._e.reset_character(convert=False)
