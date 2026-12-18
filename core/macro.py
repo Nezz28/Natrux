@@ -591,15 +591,10 @@ class Engine(threading.Thread):
                 self._haste_fb = (self.clock, last_v)
             if last_v[0]:
                 b = (last_v[0], b[1] or last_v[1]) + tuple(b[2:])
-        # Le cadre gris clair « E … » (boutique, distributeur) ressemble à l'icône de haste :
-        # tant qu'il est affiché, on garde la haste lue juste avant.
-        try:
-            prompt = self.vision.e_prompt(f)
-        except Exception:  # noqa: BLE001
-            prompt = False
-        prev = getattr(self, "_last_buffs", None)
-        if prompt:
-            b = ((prev[0], prev[1]) if prev else (0, False)) + tuple(b[2:])
+        # Le cadre « E » peut imiter la haste. Il ne doit jamais renouveler
+        # l'horodatage d'une pile vue avant d'entrer dans la boutique.
+        if self.vision.e_prompt(f):
+            b = (0, False) + b[2:]
         # L'icône est parfois cachée une image sur deux (chiffres de dégâts, effets) : la haste ne
         # disparaît pas d'un coup dans le jeu, on garde donc la dernière lecture 2 s, et pareil
         # pour l'ours (sinon la vitesse saute 49 → 29 → 49 à chaque seconde).
@@ -614,7 +609,6 @@ class Engine(threading.Thread):
         elif "bear" in seen and now - seen["bear"] < 2.0:
             b = tuple(b[:3]) + (True,) + tuple(b[4:])
         self._buff_seen = seen
-        self._last_buffs = b
         v = movespeed.speed(base, b, haste_cap)
         self._note_speed(b, v, area)
         return v

@@ -219,6 +219,17 @@ def classify(P):
     return best["key"], s, best
 
 
+def _is_haste(P):
+    """Vrai seulement si le bonhomme est la meilleure correspondance parmi toutes les icônes connues
+    (pas seulement face à la mélodie) : un mélange d'icônes ne doit pas passer pour de la haste."""
+    R = refs()
+    if "haste" not in R:
+        return False
+    gp = _grad(P)
+    s, key = min((_score(P, r) - EDGE_WEIGHT * _edges(gp, r), k) for k, r in R.items())
+    return key == "haste" and s <= ACCEPT
+
+
 def fill(P, ref):
     """Part du fond encore colorée (0 à 1), comptée depuis le bas : le temps restant du buff."""
     bg = ref.get("bg")
@@ -459,7 +470,7 @@ def haste(frame, oy=0):
         gp = _grad(P)
         sh = _score(P, R["haste"]) - EDGE_WEIGHT * _edges(gp, R["haste"])
         sm = _score(P, R["melody"]) - EDGE_WEIGHT * _edges(gp, R["melody"])
-        if sh <= ACCEPT and sh < sm:
+        if sh <= ACCEPT and sh < sm and _is_haste(P):
             found.append(int(k))
     if not found:
         return 0, False
