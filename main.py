@@ -620,7 +620,7 @@ class App:
         ("collect", "Collect/Kill", "Clock, dispensers, bosses and your own collectibles"),
         ("boost", "Boost", "Field boosters and hotbar items"),
         ("planters", "Planters", "Plant and harvest your planters — like Natro (Manual and Planters+)"),
-        ("quests", "Quests", "Repeatable quests: Black Bear, Polar Bear, Bucko Bee, Riley Bee"),
+        ("quests", "Quests", "Repeatable quests: Black Bear, Brown Bear, Polar Bear, Bucko Bee, Riley Bee"),
         ("beesmas", "Beesmas", "Beesmas collectibles and the Honey Wreath — like Natro"),
         ("settings", "Settings", "Keys, Discord, look, detection, background mode, paths, log and updates"),
     ]
@@ -1904,7 +1904,8 @@ class App:
         for c in range(2):
             grid.grid_columnconfigure(c, weight=1, uniform="q")
         tags = {"polar": ("Pollen + monsters", MUTED), "black": ("Pollen · 1 h cooldown", MUTED),
-                "bucko": ("Blue quests", "#5aa9ff"), "riley": ("Red quests", RED)}
+                "bucko": ("Blue quests", "#5aa9ff"), "riley": ("Red quests", RED),
+                "brown": ("Pollen · 1 h cooldown", MUTED)}
         self.quest_labels = {}
         for i, giver in enumerate(Q.ORDER):
             st = self.cfg["quests"].setdefault(giver, {"enabled": False, "progress": "", "last": 0})
@@ -1919,6 +1920,8 @@ class App:
             tag, color = tags[giver]
             label(top, tag, 12, color).pack(side="left", padx=10)
             self.switch(top, st, "enabled", "").pack(side="right")
+            if giver == "black":
+                self.segmented(tile, st, "mode", ["Repeatable", "Mainline"]).pack(anchor="w", padx=16, pady=(0, 4))
             prog = ctk.CTkLabel(tile, text="", font=font(12), text_color=MUTED, justify="left",
                                 anchor="w", height=96)
             prog.pack(fill="x", padx=16, pady=(0, 12))
