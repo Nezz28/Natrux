@@ -172,7 +172,7 @@ class Night:
             e.wait(2)
             e.set_phase(f"Vicious Bee: searching {field}")
             e.goto_field(field)
-            if not e.cfg.get("disable_tool_use"):
+            if e.cfg.get("tool_mode") != "Off":
                 e.kb.down(BTN_LEFT)
             try:
                 plans = [[(init_r, ("right",)), (init_f, ("forward",))]] + \

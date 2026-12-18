@@ -69,7 +69,7 @@ class BugRun:
             self.e.tap(action)
 
     def tool(self, on):
-        if self.cfg.get("disable_tool_use"):
+        if on and self.cfg.get("tool_mode") == "Off":
             return
         (self.e.kb.down if on else self.e.kb.up)(BTN_LEFT)
 

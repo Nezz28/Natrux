@@ -152,6 +152,8 @@ class Engine(threading.Thread):
     # =============================================================== outil (clic)
     def start_autoclick(self):
         """Clic gauche en continu pendant la récolte (outil de collecte)."""
+        if self.cfg.get("tool_mode") == "Off":
+            return
         if getattr(self, "_click_thread", None) and self._click_thread.is_alive():
             return
         self._click_stop = threading.Event()
@@ -1924,8 +1926,7 @@ class Engine(threading.Thread):
     def main_loop(self):
         slots = [s for s in self.cfg["field_slots"] if s.get("enabled")]
         if not slots:
-            self.log("No field enabled.")
-            return
+            self.log("No field enabled: quest-only mode.")
         if self.vision.available():
             f = self.vision.frame()
             lat = self.vision.last_grab_s or 0
@@ -1959,7 +1960,7 @@ class Engine(threading.Thread):
             threading.Thread(target=self._bag_monitor, daemon=True).start()
         self.wh_status("Macro: Started", webhook.GREEN)
         while True:
-            for slot in slots:
+            for slot in (slots or [None]):
                 if self.vision.available():
                     # fenêtre d'amulette restée ouverte (reconnexion…) : le réglage de cette
                     # amulette, reconnue à son titre (sinon le plus prudent des trois)
@@ -1973,7 +1974,14 @@ class Engine(threading.Thread):
                 self.bosses.run_due()
                 self.planters.run()                 # nm_Planter (Manual Planters de Natro)
                 self.do_boosters()
-                self.gather(self.quests.next_slot() or slot)
+                quest_slot = self.quests.next_slot()
+                if quest_slot:
+                    self.gather(quest_slot)
+                elif slot:
+                    self.gather(slot)
+                else:
+                    self.warn_once("noquest", "No field enabled and no quest objective right now; waiting.")
+                    self.wait(30)
                 self.cycles += 1
                 self.stats.cycles = self.cycles
                 self.log(f"Cycle {self.cycles} done: {self.cycle_summary()}.")

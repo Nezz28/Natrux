@@ -164,17 +164,6 @@ COMPLETE = [0x87D58B]                                 # barre verte « Complete!
 NEUTRAL = [0x96C3DE, 0xE5F0F7, 0x1B2A35]               # bordure, barre de titre, texte
 COLOR_TOL = 12
 
-# Monstres : temps de réapparition (nm_Bugrun) et champs où ils apparaissent
-MOBS = {
-    "Ladybugs": (330, ["Strawberry", "Mushroom", "Clover"]),
-    "RhinoBeetles": (330, ["Blue Flower", "Clover", "Bamboo", "Pineapple"]),
-    "Spider": (1830, ["Spider"]),
-    "Mantis": (1230, ["Pineapple", "Pine Tree"]),
-    "Scorpions": (1230, ["Rose"]),
-    "Werewolf": (3600, ["Pumpkin"]),
-}
-MOBS["All"] = MOBS["Ladybugs"]
-
 
 def parse_brown_line(text):
     """Objectif Brown Bear lu en OCR -> (action, cible) ou None.
@@ -649,7 +638,14 @@ class QuestManager:
                 H, W = f.shape[:2]
                 pos = find(self.sub(f, W // 2 - 50, 2 * H // 3, 100, H // 3), _t("dialog"), 10, last=True)
                 if pos is None:
-                    break
+                    # le template Windows du dialogue rate souvent sous Sober :
+                    # clics d'avancement fixes en bas au centre tant que le
+                    # prompt E du PNJ n'est pas revenu (dialogue terminé)
+                    if self.e.vision.e_button_high(f):
+                        break
+                    self.e.click_at(W // 2, H - 110)
+                    self.e.wait(0.4)
+                    continue
                 self.e.click_at(W // 2, 2 * H // 3 + pos[1] - 15)
                 self.e.wait(0.15)
             self.e.mouse_move(350, self.oy(f) + 100)
@@ -694,6 +690,17 @@ class QuestManager:
         todo = [s for s in prog["steps"] if s[3] == "todo"]
         if not todo:
             return ("done", None)
+        # Comme nm_*QuestProg : mémoriser tous les objectifs en parallèle, même
+        # si la première barre de pollen va nous envoyer dans un champ.
+        from .bugrun import QUEST_NAMES
+        for _, action, where, _ in todo:
+            if action == "Kill":
+                mob = QUEST_NAMES.get("Ladybugs" if where == "All" else where)
+                if mob and mob not in self.e.quest_mobs:
+                    self.e.quest_mobs.add(mob)
+                    self.e.log(f"Quest: {where} added to the bug run.")
+            elif action == "Get" and where == "Ant":
+                self.e.quest_ant = True
         for n, action, where, _ in todo:            # nourrir : rapide, à faire tout de suite
             if action == "Feed":
                 key = f"{giver}|{prog.get('name')}|{where}"
@@ -710,35 +717,33 @@ class QuestManager:
         giveup = self.cfg.setdefault("quest_giveup", {})
         for key in [k for k in giveup if k.startswith(giver + "|") and k.split("|")[1] != prog.get("name")]:
             giveup.pop(key)                         # quête suivante : on oublie les abandons
+        any_seen = False
         for n, action, where, _ in todo:            # d'abord la récolte, dans l'ordre de Natro
             if action != "Collect":
                 continue
             if giveup.get(f"{giver}|{prog.get('name')}|{n}", {}).get("skip_until", 0) > time.time():
                 continue                            # trop long (pétales au hasard…) : abandonné un moment
+            if where == "Ant":
+                self.e.warn_once("qant", "Quest objective not supported yet: Ant Field pollen.")
+                continue
             w = where.lower()
             if w == "any":
-                return ("any", None)
+                # Natro : « any » met QuestGatherField à "None" SANS arrêter la
+                # recherche — un objectif concret plus loin (ou le PNJ suivant)
+                # peut encore donner un champ. On continue donc.
+                any_seen = True
+                continue
             field = color_field(w, bees) or where
             return ("field", field)
-        mob_last = self.cfg.setdefault("mob_last", {})
+        if any_seen:
+            return ("any", None)
         for n, action, where, _ in todo:
-            if action == "Kill" and where in MOBS:
-                # comme Natro : le bug run s'en charge (QuestLadybugs, QuestSpider…)
-                from .bugrun import QUEST_NAMES
-                mob = QUEST_NAMES.get(where)
-                if mob and mob not in self.e.quest_mobs:
-                    self.e.quest_mobs.add(mob)
-                    self.e.log(f"Quest: {where} added to the bug run.")
-                continue
-            elif action == "Get" and where in ("BlueBoost", "RedBoost"):
+            if action == "Get" and where in ("BlueBoost", "RedBoost"):
                 bid = "blue" if where == "BlueBoost" else "red"
                 if self.e.booster_ready(bid):
                     return ("boost", bid)
-            elif action == "Get" and where == "Ant":
-                self.e.quest_ant = True                  # machines.ant fera l'Ant Challenge
-            elif action == "Get":
-                what = "Ant Challenge" if where == "Ant" else where
-                self.e.warn_once(f"q{action}{where}", f"Quest objective not supported yet: {what}.")
+            elif action == "Get" and where != "Ant":
+                self.e.warn_once(f"q{action}{where}", f"Quest objective not supported yet: {where}.")
         return ("wait", "waiting for monsters to respawn / unsupported objectives")
 
     def check(self, giver):
@@ -817,7 +822,7 @@ class QuestManager:
                             for n in (watch or {}).get("steps", [])]
                     break
                 if kind == "any":
-                    break                          # la récolte normale fait avancer la quête
+                    continue                       # Natro : QuestGatherField reste "None" → PNJ suivant
         except RuntimeError as exc:
             self.e.log(f"[!] Quests skipped: {exc}")
         finally:
@@ -970,7 +975,7 @@ class QuestManager:
                     return False
                 prog = self.read(w["giver"])
                 if prog in (None, UNREADABLE) or prog.get("name") != w["name"]:
-                    return prog is None        # plus de quête dans le journal : rien à faire ici
+                    return False             # en-tête absent ≠ barres terminées
                 states = {n: st for n, _a, _w, st in prog["steps"]}
         except RuntimeError:
             return False
