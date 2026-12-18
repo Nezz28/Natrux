@@ -746,6 +746,7 @@ class FieldBoost:
         self.rolling = False
         self.use_glitter = False
         self.use_booster = False
+        self.glitter_check_at = None
 
     @property
     def c(self):
@@ -841,9 +842,16 @@ class FieldBoost:
                 c["last_boosted"] = time.time()
                 self.e.log("Auto Field Boost: field boosted by dice.")
         if self.use_glitter:
-            slot = int(c.get("glitter_slot", 3))
-            self.e.tap(f"slot{slot}" if slot > 1 else "sprinkler")
-            self.e.wait(2)
+            # Ne pas attendre deux secondes avec les touches de marche enfoncées,
+            # ni relancer tick() pendant cette attente.
+            if self.glitter_check_at is None:
+                slot = int(c.get("glitter_slot", 3))
+                self.e.tap(f"slot{slot}" if slot > 1 else "sprinkler")
+                self.glitter_check_at = self.e.clock + 2
+                return
+            if self.e.clock < self.glitter_check_at:
+                return
+            self.glitter_check_at = None
             if self.boosted(field):
                 self.use_glitter = False
                 c["glitter_used"] = int(c.get("glitter_used", 0)) + 1
