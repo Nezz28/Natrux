@@ -453,6 +453,154 @@ def _ofont(kind, size):
     return _OVERLAY_FONTS[key]
 
 
+class _DropdownPopup(tk.Toplevel):
+    """Liste déroulante d'un NxOptionMenu : une vraie fenêtre sans bordure, pas un menu natif.
+    Elle reste ouverte jusqu'à un choix, un clic ailleurs ou Échap (le menu natif de Tk se
+    refermait dès le relâchement du bouton sous XWayland : il fallait garder le clic enfoncé)."""
+
+    def __init__(self, menu):
+        super().__init__(menu)
+        self.menu = menu
+        self.withdraw()
+        self.overrideredirect(True)
+        try:
+            self.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self.configure(bg=BORDER_2)
+        fnt = font(13)
+        values = [str(v) for v in menu._values]
+        cur = menu.get()
+        icons = getattr(menu, "_nx_icons", {}) or {}
+        row_h = max(34, int(tkfont.Font(font=fnt).metrics("linespace")) + 12)
+        icon_w = 0
+        if icons:
+            icon_w = max(i.width() for i in icons.values() if i is not None) + 8
+        text_w = max((tkfont.Font(font=fnt).measure(v) for v in values), default=40)
+        w = max(menu.winfo_width(), text_w + icon_w + 36)
+        x, y = menu.winfo_rootx(), menu.winfo_rooty() + menu.winfo_height() + 2
+        room = max(row_h * 3, self.winfo_screenheight() - y - 40)
+        total = row_h * len(values)
+        h = min(total, room, 640)
+        if y + h > self.winfo_screenheight() - 20:             # pas la place dessous : au-dessus
+            y = max(10, menu.winfo_rooty() - h - 2)
+        self._canvas = tk.Canvas(self, bg=CARD_2, highlightthickness=0, bd=0, width=w - 2, height=h)
+        self._canvas.pack(padx=1, pady=1, fill="both", expand=True)
+        inner = tk.Frame(self._canvas, bg=CARD_2)
+        self._canvas.create_window(0, 0, window=inner, anchor="nw", width=w - 2)
+        self._rows = []
+        for v in values:
+            row = tk.Frame(inner, bg=CARD_2, height=row_h)
+            row.pack(fill="x")
+            row.pack_propagate(False)
+            lab = tk.Label(row, text=v, image=icons.get(v), compound="left", anchor="w", bg=CARD_2,
+                           fg=HONEY if v == cur else TEXT, font=fnt, padx=12, cursor="hand2")
+            lab.pack(fill="both", expand=True)
+            for wd in (row, lab):
+                wd.bind("<Enter>", lambda e, r=row, l=lab: self._hover(r, l, True))
+                wd.bind("<Leave>", lambda e, r=row, l=lab: self._hover(r, l, False))
+                wd.bind("<ButtonRelease-1>", lambda e, val=v: self._pick(val))
+                wd.bind("<MouseWheel>", self._wheel)
+                wd.bind("<Button-4>", self._wheel)
+                wd.bind("<Button-5>", self._wheel)
+            self._rows.append((row, lab))
+        inner.update_idletasks()
+        self._canvas.configure(scrollregion=(0, 0, w - 2, total))
+        self._scrolls = total > h
+        self._row_h, self._total = row_h, max(total, 1)
+        self._canvas.bind("<MouseWheel>", self._wheel)
+        self._canvas.bind("<Button-4>", self._wheel)
+        self._canvas.bind("<Button-5>", self._wheel)
+        if self._scrolls and cur in values:                    # montre la valeur actuelle
+            self._canvas.yview_moveto(max(0.0, (values.index(cur) * row_h - h / 2) / total))
+        self.geometry(f"{w}x{h + 2}+{x}+{y}")
+        self.deiconify()
+        self.lift()
+        self._top = menu.winfo_toplevel()
+        _hook_toplevel(self._top)
+        self.bind("<Escape>", lambda e: self.close())
+
+    def _hover(self, row, lab, on):
+        bg = BORDER if on else CARD_2
+        row.configure(bg=bg)
+        lab.configure(bg=bg)
+
+    def _wheel(self, e):
+        if not self._scrolls:
+            return
+        d = -1 if (getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0) else 1
+        top = self._canvas.yview()[0]                          # trois lignes par cran, en fraction de la liste
+        self._canvas.yview_moveto(max(0.0, min(1.0, top + d * 3 * self._row_h / self._total)))
+
+    @staticmethod
+    def outside_click(e):
+        cur = NxOptionMenu._open
+        if cur is not None and not _inside(e.widget, cur.menu):   # le clic sur le bouton gère lui-même
+            cur.close()
+
+    @staticmethod
+    def escape(e):
+        if NxOptionMenu._open is not None:
+            NxOptionMenu._open.close()
+
+    @staticmethod
+    def moved(e):
+        cur = NxOptionMenu._open
+        if cur is not None and e.widget is cur._top:          # fenêtre déplacée ou redimensionnée
+            cur.close()
+
+    def _pick(self, value):
+        menu = self.menu
+        self.close()
+        menu._dropdown_callback(value)
+
+    def close(self):
+        if NxOptionMenu._open is self:
+            NxOptionMenu._open = None
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+
+
+def _inside(w, anchor):
+    s, a = str(w), str(anchor)
+    return s == a or s.startswith(a + ".")
+
+
+def _hook_toplevel(top):
+    """Une fois par fenêtre : un clic ailleurs, Échap ou un déplacement ferment la liste ouverte.
+    Liaisons ajoutées avec add="+" et jamais défaites : défaire une liaison Tk peut effacer
+    d'autres gestionnaires de la même fenêtre (ex. <Configure> de la fenêtre principale)."""
+    if getattr(top, "_nx_drop_hooked", False):
+        return
+    top._nx_drop_hooked = True
+    top.bind("<Button-1>", _DropdownPopup.outside_click, add="+")
+    top.bind("<Escape>", _DropdownPopup.escape, add="+")
+    top.bind("<Configure>", _DropdownPopup.moved, add="+")
+
+
+class NxOptionMenu(ctk.CTkOptionMenu):
+    """CTkOptionMenu avec sa propre liste (voir _DropdownPopup). `_nx_icons` : {valeur: image}."""
+    _open = None                                   # la liste ouverte (une seule à la fois)
+
+    def __init__(self, *a, **kw):
+        self._nx_icons = {}
+        super().__init__(*a, **kw)
+
+    def _open_dropdown_menu(self):
+        if NxOptionMenu._open is not None:         # second clic (sur ce bouton ou un autre) : on referme
+            NxOptionMenu._open.close()
+            return
+        NxOptionMenu._open = _DropdownPopup(self)
+
+    def destroy(self):
+        cur = NxOptionMenu._open
+        if cur is not None and cur.menu is self:
+            cur.close()
+        super().destroy()
+
+
 def small_button(master, text, command, primary=False, danger=False, width=96, bg=None):
     bg = bg or CARD_2
     if primary:
@@ -693,7 +841,7 @@ class App:
             if command:
                 command()
         bg = bg or CARD_2
-        return ctk.CTkOptionMenu(master, values=values, variable=var, command=changed, width=width,
+        return NxOptionMenu(master, values=values, variable=var, command=changed, width=width,
                                  height=32, corner_radius=R_CTRL, fg_color=bg, button_color=bg,
                                  button_hover_color=BORDER_2, text_color=TEXT, font=font(13),
                                  dropdown_fg_color=CARD_2, dropdown_hover_color=BORDER,
@@ -1260,12 +1408,7 @@ class App:
         """Icône de chaque champ dans la liste déroulante."""
         if not hasattr(self, "_menu_photos"):
             self._menu_photos = {f: ImageTk.PhotoImage(field_icon(f, 22)) for f in C.FIELDS}
-        try:
-            dd = menu._dropdown_menu
-            for idx, f in enumerate(C.FIELDS):
-                dd.entryconfigure(idx, image=self._menu_photos[f], compound="left")
-        except (AttributeError, tk.TclError):
-            pass
+        menu._nx_icons = self._menu_photos
 
     def _field_changed(self, i):
         slot = self.cfg["field_slots"][i]
