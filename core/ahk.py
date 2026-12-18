@@ -23,6 +23,7 @@ FUNCS = {
     "send": "_c.send", "sendinput": "_c.send", "sendevent": "_c.send_event", "sendplay": "_c.send",
     "hypersleep": "_c.sleep", "sleep": "_c.sleep",
     "nm_gotoramp": "_c.nm_gotoramp", "nm_gotocannon": "_c.nm_gotocannon", "nm_reset": "_c.nm_reset",
+    "nm_enterblueportal": "_c.nm_enterblueportal",
     "setkeydelay": "_c.setkeydelay",
     "max": "max", "min": "min", "abs": "abs",
     "sqrt": "_c.sqrt", "mod": "_c.mod", "round": "_c.round", "floor": "_c.floor", "ceil": "_c.ceil",

@@ -3793,8 +3793,8 @@ class App:
             e.log(f"Made it to {field}? Heading back in 3 s.")
             e.wait(3)
             e.set_phase(f"Test: back from {field}")
-            e.run_script("wf", natro.path_id(field))
-            e.log("Test done: you should be back near your hive (ramp or hive slot).")
+            if e.run_script("wf", natro.path_id(field)):
+                e.log("Test done: you should be back near your hive (ramp or hive slot).")
         self.pending = (f"test {field}", lambda: self._run_job(job, f"{field} path test"))
         self.log(f"Go to Roblox and press F8 to test the round trip to {field}.")
         self.status(f"F8 in Roblox to test {field}")
