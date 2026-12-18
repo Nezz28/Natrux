@@ -4103,7 +4103,18 @@ class App:
         try:
             if not hasattr(self, "_log_file"):
                 os.makedirs(C.SETTINGS_DIR, exist_ok=True)
-                self._log_file = open(os.path.join(C.SETTINGS_DIR, "natrux.log"), "w", encoding="utf-8")
+                cur = os.path.join(C.SETTINGS_DIR, "natrux.log")
+                try:
+                    # les journaux des lancements précédents sont gardés (natrux.log.1 … .5)
+                    if os.path.exists(cur) and os.path.getsize(cur) > 0:
+                        for n in range(4, 0, -1):
+                            old_n = f"{cur}.{n}"
+                            if os.path.exists(old_n):
+                                os.replace(old_n, f"{cur}.{n + 1}")
+                        os.replace(cur, cur + ".1")
+                except OSError:
+                    pass
+                self._log_file = open(cur, "w", encoding="utf-8")
                 self._log_file.write(f"Natrux v{APP_VERSION} — {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
             self._log_file.write(time.strftime("%H:%M:%S  ") + msg + "\n")
             self._log_file.flush()

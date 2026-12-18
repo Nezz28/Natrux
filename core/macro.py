@@ -467,10 +467,10 @@ class Engine(threading.Thread):
                         pass
 
     # --------------------------------------------------------------- enregistrement de débogage
-    def record_start(self, name, seconds=90):
+    def record_start(self, name, seconds=90, slot="main"):
         """Enregistre l'écran du jeu (2 images/s, en petit) dans settings/debug_<name>.gif, pour
         voir après coup où un trajet ou un motif est parti de travers."""
-        self.record_stop()
+        self.record_stop(slot=slot)
         stop = threading.Event()
         frames = []
 
@@ -485,12 +485,15 @@ class Engine(threading.Thread):
                     pass
                 stop.wait(0.5)
         th = threading.Thread(target=worker, daemon=True)
-        self._rec = (name, stop, frames, th)
+        if not hasattr(self, "_recs"):
+            self._recs = {}
+        self._recs[slot] = (name, stop, frames, th)
         th.start()
 
-    def record_stop(self, keep=True):
-        rec = getattr(self, "_rec", None)
-        self._rec = None
+    def record_stop(self, keep=True, slot="main"):
+        """Chaque enregistreur a sa place (« main » : trajet/retour/motif ; « cannon » : tentative de
+        canon, pendant un trajet) : le canon ne coupe plus l'enregistrement du trajet en cours."""
+        rec = getattr(self, "_recs", {}).pop(slot, None)
         if not rec:
             return None
         name, stop, frames, th = rec
@@ -675,6 +678,8 @@ class Engine(threading.Thread):
         if kind != "pattern":
             self.hive_confirmed = self._at_spawn = False
             self.dlog(f"Path {kind}-{name}: start (speed {float(self.cfg['move_speed']):g})")
+        if kind == "gtc":
+            self.record_start(f"path_{name}", 120)
         prev_path, self._in_path = getattr(self, "_in_path", None), (None if kind == "pattern" else name)
         try:
             try:
@@ -686,6 +691,8 @@ class Engine(threading.Thread):
                 self.reset_character(convert=False)
                 fn(natro.NatroCtx(self, self.natro_vars(extra)))
         finally:
+            if kind == "gtc":
+                self.record_stop()
             self._in_path = prev_path
             for a in ("forward", "back", "left", "right", "jump", "interact", "shift"):
                 c = self.key(a)
@@ -735,6 +742,7 @@ class Engine(threading.Thread):
     def goto_cannon(self, ctx):
         """nm_gotoCannon : avance jusqu'à voir le bouton du canon."""
         for attempt in range(4):
+            self.record_start("cannon_attempt", 40, slot="cannon")
             self.kb.down(self.key("jump"))
             self.kb.down(self.key("right"))
             self.wait(0.1)
@@ -761,8 +769,10 @@ class Engine(threading.Thread):
                     self.wait(0.5)
                     f = self.frame()
                     if f is not None and self.vision.cannon(f):
+                        self.record_stop(slot="cannon")
                         return
                     self.nm_walk(1.5, "left")
+            self.record_stop(slot="cannon")
             self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
             self.alert(f"↩️ Cannon not found (attempt {attempt + 1}): the macro reset your character.")
             self.debug_shot("cannon")
