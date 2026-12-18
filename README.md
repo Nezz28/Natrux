@@ -208,6 +208,9 @@ The paths, patterns and default values come from **Natro Macro** by the NatroTea
 (https://github.com/NatroTeam/NatroMacro), under the GNU GPL v3. Natrux is therefore also
 distributed under the **GPL v3** (`LICENSE` file).
 
+Contributions: **blaj-max** (Natro-parity fixes for reset, hive, quests, saved field defaults and gather
+timing, UI polish, diagnostics, and live testing).
+
 The interface uses the **Geist** and **Geist Mono** fonts by Vercel, under the SIL Open Font
 License (`ui/fonts/OFL.txt`). Natrux copies them to `~/.local/share/fonts/natrux` the first time
 it starts.

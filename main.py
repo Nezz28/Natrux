@@ -3193,6 +3193,8 @@ class App:
              "(github.com/NatroTeam/NatroMacro), GNU GPL v3."),
             ("Sober — VinegarHQ", "Runs Roblox on Linux."),
             ("gamescope — Valve", "The virtual game screen used by the background mode."),
+            ("blaj-max", "Contributor: Natro-parity fixes (reset, hive, quests, saved field defaults, gather "
+                         "timing), UI polish and diagnostics, and long live-testing."),
         ]:
             label(credits.body, title, 13, TEXT, True).pack(anchor="w")
             label(credits.body, text, 12, justify="left", wraplength=620).pack(anchor="w", pady=(0, 10))
