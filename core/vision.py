@@ -437,14 +437,21 @@ class Vision:
         return self.at_hive_colhey(f) or self.confirm_at_hive(f)
 
     def at_hive_colhey(self, f):
+        # zone et modèle mis à l'échelle de la frame (modèles capturés en 720p Sober) :
+        # à 1280 de large, facteur 1 = comportement historique inchangé
         W = f.shape[1]
-        return find(self.sub(f, W // 2 - 150, self.oy(f) + 40, 350, 60), template("colhey"), 5) is not None
+        s = W / 1280
+        area = self.sub(f, W // 2 - int(150 * s), self.oy(f) + int(40 * s), int(350 * s), int(60 * s))
+        # l'échelle interne du client Sober peut différer de la taille de la
+        # frame : essayer aussi les échelles ×0.75 / ×1.5 autour du facteur de la frame
+        return any(find(area, template_scaled("colhey", s * k), 5) is not None for k in (1.0, 1.5, 0.75))
 
     def confirm_at_hive(self, f):
         W = f.shape[1]
-        area = self.sub(f, W // 2 - 200, self.oy(f), 400, 125)
-        return (find(area, template("makehoney"), 2) is not None
-                or find(area, template("collectpollen"), 2) is not None)
+        s = W / 1280
+        area = self.sub(f, W // 2 - int(200 * s), self.oy(f), int(400 * s), int(125 * s))
+        return (find(area, template_scaled("makehoney", s), 2) is not None
+                or find(area, template_scaled("collectpollen", s), 2) is not None)
 
     def make_honey(self, f):
         W = f.shape[1]
@@ -458,6 +465,20 @@ class Vision:
         """nm_imgSearch("e_button.png", 30, "high")"""
         H, W = f.shape[:2]
         return find(self.sub(f, 0, 0, W, H // 2), template("e_button_file"), 30) is not None
+
+    def blocking_close_button(self, f):
+        """Close button on a centered game overlay (e.g. the tutorial)."""
+        if f is None:
+            return None
+        h, w = f.shape[:2]
+        x, y = w // 5, h // 12
+        area = self.sub(f, x, y, 3 * w // 5, h // 2 - y)
+        for scale in (1, .75, 1.25, 1.5, 2):
+            tpl = template_scaled("natro/general/CloseGUI", scale)
+            pos = find(area, tpl, 30)
+            if pos is not None:
+                return x + pos[0] + tpl.w // 2, y + pos[1] + tpl.h // 2
+        return None
 
     def cannon(self, f):
         W = f.shape[1]
