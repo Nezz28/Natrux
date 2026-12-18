@@ -4,7 +4,7 @@
 - Sober y est lancé (orienté vers X11, permissions intactes) et rejoint Bee Swarm Simulator ;
 - les touches et les clics sont envoyés DANS cet écran (extension XTest), pas dans la session :
   le vrai clavier et la vraie souris restent libres pour faire autre chose ;
-- l'image vient du flux PipeWire que gamescope publie lui-même (pas de fenêtre de partage).
+- l'image vient du flux PipeWire de gamescope, ou de Xwayland avec NATRUX_CAPTURE=x11.
 """
 import os
 import re
@@ -21,6 +21,8 @@ LABEL = "gamescope (background)"
 SOBER = "org.vinegarhq.Sober"
 BSS_PLACE = "1537690962"                                       # Bee Swarm Simulator
 BSS_URL = f"roblox://experiences/start?placeId={BSS_PLACE}"
+
+_X11_CAPTURE = os.environ.get("NATRUX_CAPTURE") == "x11"
 
 _CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,200}$")
 
@@ -70,10 +72,11 @@ def check():
         from Xlib.ext import xtest  # noqa: F401
     except ImportError:
         missing.append("python3-xlib (sudo dnf install python3-xlib)")
-    from . import pwcapture
-    ok, why = pwcapture.deps()
-    if not ok:
-        missing.append(why)
+    if not _X11_CAPTURE:
+        from . import pwcapture
+        ok, why = pwcapture.deps()
+        if not ok:
+            missing.append(why)
     return missing
 
 
@@ -175,6 +178,68 @@ class GamescopeCapture(PipeWireCapture):
         self._session = None
 
 
+class _XwaylandCapture:
+    """Lit seulement la fenêtre de Sober sur l'écran privé, jamais la racine X de l'hôte.
+    Connexion X gardée ouverte ; image mise en cache 1/30 s (pas de pipeline par image)."""
+
+    def __init__(self, display_getter):
+        self._display_getter = display_getter
+        self._lock = threading.Lock()
+        self._display = self._window = self._frame = None
+        self._next_frame = 0.0
+
+    def stop(self):
+        with self._lock:
+            try:
+                if self._display is not None:
+                    self._display.close()
+            finally:
+                self._display = self._window = self._frame = None
+                self._next_frame = 0.0
+
+    def grab(self):
+        from PIL import Image
+        from Xlib import X, display, error
+
+        with self._lock:
+            if self._frame is not None and time.monotonic() < self._next_frame:
+                return self._frame
+            if self._display is None:
+                name = self._display_getter()
+                if not name:
+                    raise RuntimeError("the Gamescope Xwayland display isn't available")
+                self._display = display.Display(name)
+            if self._window is None:
+                best = 0
+                for window in self._display.screen().root.query_tree().children:
+                    try:
+                        wmclass = window.get_wm_class() or ()
+                        if (not any(c.casefold() in ("sober", SOBER.casefold()) for c in wmclass)
+                                or window.get_attributes().map_state != X.IsViewable):
+                            continue
+                        geom = window.get_geometry()
+                        area = geom.width * geom.height
+                        if area > best:
+                            self._window, self._size, best = window, (geom.width, geom.height), area
+                    except error.XError:
+                        continue
+                if self._window is None:
+                    raise RuntimeError("no mapped Sober window on the Gamescope display")
+            try:
+                shot = self._window.get_image(0, 0, *self._size, X.ZPixmap, 0xffffffff)
+            except error.XError:
+                self._window = self._frame = None
+                raise
+            # Le Xwayland TrueColor de gamescope envoie des pixels de 32 bits (remplissage compris).
+            if shot is None or len(shot.data) != 4 * self._size[0] * self._size[1]:
+                raise RuntimeError("unsupported Xwayland capture format")
+            order = self._display.display.info.image_byte_order
+            self._frame = Image.frombytes("RGB", self._size, shot.data, "raw",
+                                          "BGRX" if order == X.LSBFirst else "XRGB")
+            self._next_frame = time.monotonic() + 1 / 30
+            return self._frame
+
+
 # ---------------------------------------------------------------- session
 class Session:
     def __init__(self):
@@ -183,7 +248,8 @@ class Session:
         self.xauth = None
         self.node = None
         self.input = None
-        self.capture = GamescopeCapture(lambda: self.node)
+        self.capture = (_XwaylandCapture(lambda: self.display) if _X11_CAPTURE
+                        else GamescopeCapture(lambda: self.node))
         self.error = None
         self.log_file = os.path.join(C.SETTINGS_DIR, "gamescope.log")
         self._env_file = os.path.join(C.SETTINGS_DIR, "gamescope.env")
@@ -195,7 +261,7 @@ class Session:
 
     @property
     def ready(self):
-        return self.running and self.input is not None and self.node is not None
+        return self.running and self.input is not None and (_X11_CAPTURE or self.node is not None)
 
     def start(self, width=1280, height=720, visible=True, log=print, join_bss=True, join_url=None):
         """Lance gamescope + Sober. Bloquant (jusqu'à ~60 s) : à appeler hors de l'interface."""
@@ -251,9 +317,9 @@ class Session:
                         with open(self._env_file, encoding="utf-8") as f:
                             lines = f.read().splitlines() + ["", ""]
                         self.display, self.xauth = lines[0] or None, lines[1] or None
-                    if self.node is None:
+                    if not _X11_CAPTURE and self.node is None:
                         self.node = self._find_node()
-                    if self.display and self.node is not None:
+                    if self.display and (_X11_CAPTURE or self.node is not None):
                         break
                     time.sleep(0.5)
                 if not stopped:
@@ -265,7 +331,7 @@ class Session:
             if not self.display:
                 self.stop()
                 raise RuntimeError("couldn't find the game screen's display")
-            if self.node is None:
+            if not _X11_CAPTURE and self.node is None:
                 self.stop()
                 raise RuntimeError(f"gamescope didn't publish a video stream (see {self.log_file})")
             for _ in range(20):                     # Xwayland peut mettre un instant à accepter
@@ -278,7 +344,8 @@ class Session:
             if self.input is None:
                 self.stop()
                 raise RuntimeError(f"couldn't send keys to the game screen: {self.error}")
-            log(f"Game screen ready (display {self.display}, video node {self.node}).")
+            capture = "Xwayland capture" if _X11_CAPTURE else f"PipeWire node {self.node}"
+            log(f"Game screen ready (display {self.display}, {capture}).")
             return True
 
     def _tail(self):
