@@ -122,7 +122,10 @@ def haste_sober(area):
             while x < len(ok) and ok[x]:
                 x += 1
             best = s + int(np.argmax(G[s:x]))
-            icons.append(best)
+            # Un trou passager peut couper en deux les fenêtres d'une même icône : on ne la
+            # recompte que si son pic est à au moins une largeur de fenêtre du précédent.
+            if not icons or best - icons[-1] >= win:
+                icons.append(best)
         x += 1
     if not icons:
         return 0, False
