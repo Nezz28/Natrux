@@ -197,7 +197,8 @@ class Session:
     def ready(self):
         return self.running and self.input is not None and self.node is not None
 
-    def start(self, width=1280, height=720, visible=True, log=print, join_bss=True, join_url=None):
+    def start(self, width=1280, height=720, visible=True, log=print, join_bss=True, join_url=None,
+              mute=False):
         """Lance gamescope + Sober. Bloquant (jusqu'à ~60 s) : à appeler hors de l'interface."""
         with self._lock:
             if self.running:
@@ -214,8 +215,12 @@ class Session:
             # Sober garde ses permissions (sinon il affiche « Permission Update Required ») ;
             # on l'oriente seulement vers l'écran X11 de gamescope : socket Wayland introuvable
             # + SDL en X11.
-            sober = ["flatpak", "run", "--env=WAYLAND_DISPLAY=ruche-no-wayland",
-                     "--env=SDL_VIDEODRIVER=x11", SOBER] + ([join_url or BSS_URL] if join_bss else [])
+            # mute : Sober démarre sans son accès audio (PulseAudio/PipeWire) : rien ne peut jouer, que la
+            # fenêtre de jeu soit montrée ou non (gamescope n'a pas d'option audio)
+            sober = (["flatpak", "run"]
+                     + (["--nosocket=pulseaudio"] if mute else [])
+                     + ["--env=WAYLAND_DISPLAY=ruche-no-wayland",
+                        "--env=SDL_VIDEODRIVER=x11", SOBER] + ([join_url or BSS_URL] if join_bss else []))
             # chaque morceau est protégé (shlex.quote) : un chemin avec espaces ou guillemets
             # ne peut pas casser ni détourner la commande
             inner = (f'printf "%s\\n%s\\n" "$DISPLAY" "$XAUTHORITY" > {shlex.quote(self._env_file)}; '
@@ -276,6 +281,8 @@ class Session:
                 self.stop()
                 raise RuntimeError(f"couldn't send keys to the game screen: {self.error}")
             log(f"Game screen ready (display {self.display}, video node {self.node}).")
+            if mute:
+                log("Game sound is muted (Settings → Background).")
             return True
 
     def _tail(self):
