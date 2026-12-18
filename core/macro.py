@@ -467,10 +467,10 @@ class Engine(threading.Thread):
                         pass
 
     # --------------------------------------------------------------- enregistrement de débogage
-    def record_start(self, name, seconds=90):
+    def record_start(self, name, seconds=90, slot="main"):
         """Enregistre l'écran du jeu (2 images/s, en petit) dans settings/debug_<name>.gif, pour
         voir après coup où un trajet ou un motif est parti de travers."""
-        self.record_stop()
+        self.record_stop(slot=slot)
         stop = threading.Event()
         frames = []
 
@@ -485,12 +485,15 @@ class Engine(threading.Thread):
                     pass
                 stop.wait(0.5)
         th = threading.Thread(target=worker, daemon=True)
-        self._rec = (name, stop, frames, th)
+        if not hasattr(self, "_recs"):
+            self._recs = {}
+        self._recs[slot] = (name, stop, frames, th)
         th.start()
 
-    def record_stop(self, keep=True):
-        rec = getattr(self, "_rec", None)
-        self._rec = None
+    def record_stop(self, keep=True, slot="main"):
+        """Chaque enregistreur a sa place (« main » : trajet/retour/motif ; « cannon » : tentative de
+        canon, pendant un trajet) : le canon ne coupe plus l'enregistrement du trajet en cours."""
+        rec = getattr(self, "_recs", {}).pop(slot, None)
         if not rec:
             return None
         name, stop, frames, th = rec
@@ -675,6 +678,8 @@ class Engine(threading.Thread):
         if kind != "pattern":
             self.hive_confirmed = self._at_spawn = False
             self.dlog(f"Path {kind}-{name}: start (speed {float(self.cfg['move_speed']):g})")
+        if kind == "gtc":
+            self.record_start(f"path_{name}", 120)
         prev_path, self._in_path = getattr(self, "_in_path", None), (None if kind == "pattern" else name)
         try:
             try:
@@ -686,6 +691,8 @@ class Engine(threading.Thread):
                 self.reset_character(convert=False)
                 fn(natro.NatroCtx(self, self.natro_vars(extra)))
         finally:
+            if kind == "gtc":
+                self.record_stop()
             self._in_path = prev_path
             for a in ("forward", "back", "left", "right", "jump", "interact", "shift"):
                 c = self.key(a)
@@ -735,6 +742,7 @@ class Engine(threading.Thread):
     def goto_cannon(self, ctx):
         """nm_gotoCannon : avance jusqu'à voir le bouton du canon."""
         for attempt in range(4):
+            self.record_start("cannon_attempt", 40, slot="cannon")
             self.kb.down(self.key("jump"))
             self.kb.down(self.key("right"))
             self.wait(0.1)
@@ -761,8 +769,10 @@ class Engine(threading.Thread):
                     self.wait(0.5)
                     f = self.frame()
                     if f is not None and self.vision.cannon(f):
+                        self.record_stop(slot="cannon")
                         return
                     self.nm_walk(1.5, "left")
+            self.record_stop(slot="cannon")
             self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
             self.alert(f"↩️ Cannon not found (attempt {attempt + 1}): the macro reset your character.")
             self.debug_shot("cannon")
@@ -1419,9 +1429,15 @@ class Engine(threading.Thread):
                 found = self.find_hive_slot()
                 path = self.record_stop()          # le dernier retour est toujours gardé
                 if not found and path:
-                    self.log("(the walk back is recorded: settings/debug_walkback.gif)")
+                    try:                                # copie à part : le prochain retour écrase le gif
+                        import shutil
+                        shutil.copy(path, path[:-4] + "_miss.gif")
+                    except OSError:
+                        pass
+                    self.log("(the walk back is recorded: settings/debug_walkback.gif, kept as "
+                             "debug_walkback_miss.gif)")
                 return
-        self.record_stop(keep=False)
+        self.record_stop(keep=slot.get("return_type", "Walk") == "Walk")
         self.reset_character(convert=True)
 
     def remember_sprinklers(self):
@@ -1591,6 +1607,7 @@ class Engine(threading.Thread):
             # trajets suivants partent ainsi du même endroit qu'avec Natro
             passed, dist = False, 0.0
             v, t = self.current_speed(), self.clock
+            first = self.frame()
             self.kb.down(self.key(way))
             try:
                 while dist < 4 * tiles:
@@ -1608,8 +1625,37 @@ class Engine(threading.Thread):
                         v, t = v2, t2
             finally:
                 self.kb.up(self.key(way))
-            self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} ({dist / 4:.0f} tiles)")
+            # mouvement réellement vu à l'écran : ~0 = bloqué contre un décor (la distance ci-dessus
+            # est calculée au temps et à la vitesse, pas mesurée)
+            moved = self._view_change(first, self.frame())
+            self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} "
+                      f"({dist / 4:.0f} tiles timed, view moved {moved:.0f})")
         return False
+
+    @staticmethod
+    def _view_change(a, b):
+        """Écart moyen (0-255) entre deux images réduites ; 0 si l'une manque."""
+        if a is None or b is None or a.shape != b.shape:
+            return 0.0
+        return float(abs(a[::24, ::24, :3].astype("float32") - b[::24, ::24, :3].astype("float32")).mean())
+
+    def _grab_arrival(self):
+        """Image de l'arrivée du retour (lue par _save_arrival, sans rien décider)."""
+        try:
+            self._arrival = self.screen.grab()
+        except Exception:  # noqa: BLE001
+            self._arrival = None
+
+    def _save_arrival(self, kind):
+        """Garde l'image de fin de trajet : walkback_arrival_ok.png / _miss.png, pour comparer où le
+        trajet de retour finit quand ça marche et quand ça rate."""
+        img = getattr(self, "_arrival", None)
+        if img is None:
+            return
+        try:
+            img.save(C.os.path.join(C.SETTINGS_DIR, f"walkback_arrival_{kind}.png"))
+        except Exception:  # noqa: BLE001
+            pass
 
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
@@ -1623,11 +1669,11 @@ class Engine(threading.Thread):
         f = self.frame()
         if f is not None and self.vision.confirm_at_hive(f):
             confirmed = True
+            self.dlog("Hive found at the end of the path (no sweep needed).")
+            self._grab_arrival()
+            self._save_arrival("ok")
         else:
-            try:
-                self._arrival = self.screen.grab()     # où le trajet de retour nous a laissés
-            except Exception:  # noqa: BLE001
-                self._arrival = None
+            self._grab_arrival()                   # où le trajet de retour nous a laissés
             confirmed = self._sweep_for_hive()
         if confirmed:
             for i in range(1, 11):
@@ -1646,6 +1692,7 @@ class Engine(threading.Thread):
                     self.nm_walk(3, "left")         # toujours rien : de l'autre côté, alors
         self.log("Hive not found while walking: resetting.")
         self.alert("↩️ Walk back missed the hive: the macro reset your character.")
+        self._save_arrival("miss")
         img = getattr(self, "_arrival", None)
         if img is not None:
             try:
