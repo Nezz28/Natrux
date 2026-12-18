@@ -1817,7 +1817,11 @@ class Engine(threading.Thread):
                         extras.LOOT[cid](self)
                     break
                 # pas de bouton E : pas encore prêt ? on lit le temps restant affiché par le jeu
+                self.wait(0.4)
                 left = self.read_cooldown_left()
+                if left is None:
+                    self.wait(0.4)
+                    left = self.read_cooldown_left()
                 if left:
                     break
             now = time.time()
