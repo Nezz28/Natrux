@@ -141,6 +141,17 @@ def haste_sober(area):
     return stack_count(tiles[runners[0]], offset=4), len(runners) > 1
 
 
+def _bear_face(area):
+    """Match two dark eyes and a nose on a lighter muzzle across morph variants."""
+    if area.shape[0] < 34:
+        return False
+    tiles = _tiles(area)
+    left, right, bridge, nose, muzzle = tiles[:, [12, 12, 12, 30, 26], [14, 24, 19, 19, 19]].mean(axis=2).T
+    eyes = (left < 75) & (right < 75) & (abs(left - right) < 20)
+    eyes &= bridge > np.maximum(left, right) + 20
+    return bool(np.any(eyes & (nose < 85) & (muzzle > 135) & (muzzle - nose > 75)))
+
+
 def buffs(area):
     """`area` : de 40 à 80 px sous la barre du haut. Natro lit 30 px à partir de 48 px ; sous
     Sober les icônes sont quelques pixels plus haut, donc on essaie aussi 46 et 44 px.
@@ -152,7 +163,7 @@ def buffs(area):
     haste_plus = _find(area, "HastePlus", variation=8, **band) is not None
     oil = _find(area, "Oil", variation=10, **band) is not None
     smoothie = _find(area, "Smoothie", variation=10, **band) is not None
-    bear = any(_find(area, b, variation=16, **band) is not None for b in BEARS)
+    bear = _bear_face(area) or any(_find(area, b, variation=16, **band) is not None for b in BEARS)
     return haste, coconut, haste_plus, bear, oil, smoothie
 
 
