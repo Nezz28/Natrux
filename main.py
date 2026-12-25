@@ -1939,6 +1939,13 @@ class App:
         self.switch(opts.body, self.cfg, "quest_watch",
                     "Leave the quest log open while gathering and go back as soon as it's complete"
                     ).pack(anchor="w", pady=(12, 0))
+        feed_row = ctk.CTkFrame(opts.body, fg_color="transparent")
+        feed_row.pack(fill="x", pady=(12, 0))
+        self.switch(feed_row, self.cfg, "feed_hive_view",
+                    "Feed bees through View Hive (R) → Use Item, Beesmas 2026 and later"
+                    ).pack(side="left")
+        small_button(feed_row, "Test: feed 1 Blueberry (F8)", self.arm_feed_test,
+                     width=210).pack(side="left", padx=12)
         label(opts.body, "Monster objectives: the macro gathers in that monster's field so your bees fight it. "
                          "Give up: when a field takes longer than that in total (things that spawn at "
                          "random, like petals), the macro leaves it for 2 h and goes back to your fields. "
@@ -3727,6 +3734,15 @@ class App:
             return False
         return True
 
+    def _start_now_if_background(self):
+        """Jeu en arrière-plan : il n'a pas le focus, donc pas de F8 à faire dedans. Le test part tout de suite."""
+        if not self.pending or (self.engine and self.engine.is_alive()) or not background.session().ready:
+            return
+        what, fn = self.pending
+        self.pending = None
+        self.log(f"The game runs in the background: starting the {what} now, no F8 needed.")
+        fn()
+
     def arm_record(self, name):
         if self._busy() or not self._need_kb():
             return
@@ -3769,6 +3785,7 @@ class App:
             lambda e: (e.reset_character(convert=False), e.play_path(name)), f"Test “{name}”"))
         self.log(f"Go to Roblox and press F8 to test “{name}”.")
         self.status(f"F8 in Roblox to test “{name}”")
+        self._start_now_if_background()
 
     def arm_move_test(self):
         if self._busy() or not self._need_kb():
@@ -3781,6 +3798,7 @@ class App:
         self.pending = ("test movement", lambda: self._run_job(job, "Movement test"))
         self.log("Go to Roblox and press F8: forward, back, left, right.")
         self.status("F8 in Roblox to test movement")
+        self._start_now_if_background()
 
     def arm_field_test(self, field):
         if self._busy() or not self._need_kb():
@@ -3798,6 +3816,18 @@ class App:
         self.pending = (f"test {field}", lambda: self._run_job(job, f"{field} path test"))
         self.log(f"Go to Roblox and press F8 to test the round trip to {field}.")
         self.status(f"F8 in Roblox to test {field}")
+        self._start_now_if_background()
+
+    def arm_feed_test(self):
+        """Donne 1 Blueberry à une abeille, comme pour une quête (View Hive → Use Item, sinon l'inventaire)."""
+        if self._busy() or not self._need_kb():
+            return
+        from core import feed
+        self.pending = ("test feeding", lambda: self._run_job(
+            lambda e: feed.feed(e, "Blueberry", 1), "Feeding test"))
+        self.log("Stand anywhere in Roblox and press F8: Natrux resets, then gives 1 Blueberry to a bee.")
+        self.status("F8 in Roblox to test feeding")
+        self._start_now_if_background()
 
     def arm_reset_test(self):
         if self._busy() or not self._need_kb():
@@ -3807,6 +3837,7 @@ class App:
         self.log("Go to Roblox and press F8: reset, then camera alignment. "
                  "At the end, the camera should face away from your hive.")
         self.status("F8 in Roblox to test the reset")
+        self._start_now_if_background()
 
     def _run_job(self, job, text):
         self.status(text)

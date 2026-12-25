@@ -104,6 +104,8 @@ Click a picture to see it full size.
 
 1. **Roblox settings** (same as for Natro): camera mode **Classic**, movement mode **Default
    (keyboard)**, shift lock off. Play **in fullscreen** if you can (F11 in Sober).
+   **Use 1920×1080 (1080p)**: it is the resolution Natrux is tested at, and every button position is
+   measured there.
 2. **Hive** page: your hive slot (1 = closest to the ramp), your speed (Esc → stats, without
    boosts), your sprinkler and your number of bees.
 3. **Settings → Detection** → "Test", in front of your hive. If the hive and the Make Honey button

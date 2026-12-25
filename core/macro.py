@@ -197,13 +197,15 @@ class Engine(threading.Thread):
         return True
 
     def on_help_button(self, x, y):
-        """Jamais de clic sur le « ? » en haut à droite : il ouvre le tutoriel, qui cache tout."""
+        """Jamais de clic sur le « ? » en haut à droite (il ouvre le tutoriel, qui cache tout) ni sur
+        le bouton de l'événement au bord droit (Beesmas)."""
         size = self.vision.screen_size
         if size is None:
             return False
         reg = self.vision.region()
         W = reg[2] - reg[0] if reg else size[0]
-        return vision_mod.help_button(x, y, W, 22)
+        H = reg[3] - reg[1] if reg else size[1]
+        return vision_mod.help_button(x, y, W, 22, H)
 
     def click_at(self, x, y):
         if not self.on_help_button(x, y) and self.mouse_move(x, y):

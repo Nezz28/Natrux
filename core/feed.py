@@ -446,6 +446,192 @@ def enter_amount(e, x, y, n):
     return True, str(n) if reads else ""
 
 
+# ------------------------------------------------------------ View Hive → abeille → Use Item (Beesmas 2026)
+# Mesuré en 1920×1080 sur le serveur de test. Plus d'inventaire à faire défiler : on appuie sur R devant
+# sa ruche (« View Hive »), on clique une abeille, onglet « Use Item », on clique l'objet, puis la même
+# fenêtre « How many … will you feed … ? » qu'avant. Si une étape ne marche pas, on revient à l'ancienne
+# méthode (glisser depuis l'inventaire).
+USE_ITEM = {"Treat": "Treat", "Blueberry": "Blueberry", "Strawberry": "Strawberry",
+            "Pineapple": "Pineapple", "SunflowerSeed": "SunflowerSeed", "Bitterberry": "Bitterberry",
+            "Neonberry": "Neonberry", "MoonCharm": "MoonCharm", "AtomicTreat": "AtomicTreat",
+            "StarTreat": "StarTreat", "RoyalJelly": "RoyalJelly", "StarJelly": "StarJelly"}
+# cases de la ruche à essayer (en bas d'abord : une ruche se remplit par le bas), (dx depuis le milieu, y en 1080p)
+HIVE_CELLS = [(-5, 937), (-100, 892), (90, 892), (-5, 847), (-195, 937), (185, 937), (-100, 982), (90, 982)]
+USE_ITEM_TAB = (208, 376)        # onglet « Use Item », depuis la croix de la fiche
+GRID = (-25, 185, 320, 175)      # grille des objets (x, y, largeur, hauteur), depuis la croix
+
+
+def in_hive_view(e, f=None):
+    """Bouton rouge « R Exit Hive View » en haut, à droite du milieu."""
+    import numpy as np
+    if f is None:
+        f = e.frame()
+    if f is None:
+        return False
+    H, W = f.shape[:2]
+    oy = e.quests.oy(f)
+    a = e.vision.sub(f, W // 2 + 220, oy + 45, 180, 50)[:, :, :3].astype(np.int16)
+    if a.size == 0:
+        return False
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    red = (r >= 130) & (g <= 75) & (b <= 95) & (r - b >= 50)
+    if red.mean() >= 0.25:
+        return True
+    from . import report
+    if not report.ocr_available():
+        return False
+    from PIL import Image
+    txt = report.ocr_text(Image.fromarray(e.vision.sub(f, W // 2 + 150, oy + 40, 300, 65)[:, :, :3]
+                                          .clip(0, 255).astype("uint8")), 7).lower()
+    return "exit hive" in txt
+
+
+def _wait_for(e, test, limit, step=0.2):
+    t = 0.0
+    while t < limit:
+        f = e.frame()
+        r = test(f) if f is not None else None
+        if r:
+            return r
+        e.wait(step)
+        t += step
+    return None
+
+
+def _feed_at(e, f):
+    """Bouton « Feed » de la fenêtre de quantité sur cette image, ou None. L'image de Natro d'abord ;
+    en 1080p sous gamescope quelques pixels du texte diffèrent : on essaie aussi les lettres blanches
+    prises dans le jeu (même coin haut-gauche que l'image de Natro)."""
+    if f is None:
+        return None
+    H, W = f.shape[:2]
+    oy = e.quests.oy(f)
+    fx, fy = (54 * W) // 100 - 300, oy + (46 * H) // 100 - 59
+    win = e.vision.sub(f, fx, fy, 250, 100)
+    p = find(win, _t("general/feed"), 2)
+    if p is None:
+        p = find(win, template("useitem/feed"), 30)
+    return (fx + p[0], fy + p[1]) if p is not None else None
+
+
+def _feed_window(e, limit=2.0):
+    """Position du bouton « Feed » de la fenêtre de quantité (on attend jusqu'à `limit` s), ou None."""
+    return _wait_for(e, lambda f: _feed_at(e, f), limit, 0.1)
+
+
+def _confirm_feed(e, feed_pos, amount, food):
+    """Tape la quantité dans la fenêtre « Feed » et valide. True si c'est donné."""
+    x, y = feed_pos
+    ok_amount, typed = enter_amount(e, x, y, amount)
+    if not ok_amount:
+        e.log(f"[!] The amount box shows {typed} instead of {amount}: cancelling (nothing fed).")
+        e.click_at(x, y + 64)                        # Cancel (comme Natro)
+        return False
+    e.wait(0.6)
+    e.click_at(x, y)                                 # Feed
+    e.log(f"Fed {amount} {food}.")
+    return True
+
+
+def _leave_hive_view(e):
+    from . import vision
+    for _ in range(3):
+        f = e.frame()
+        x = vision.bee_card_close(f, e.quests.oy(f)) if f is not None else None
+        if x is None:
+            break
+        e.click_at(*x)                               # fermer la fiche de l'abeille
+        e.wait(0.4)
+    for _ in range(3):
+        if not in_hive_view(e):
+            break
+        e.kb.tap(code_of("KEY_R"))
+        e.wait(0.8)
+    close_menu(e, "itemmenu")                        # l'inventaire s'ouvre avec View Hive
+
+
+def _use_item_open(e, f, cx, cy):
+    """L'onglet « Use Item » est-il l'onglet actif (jaune vif) ? cx, cy = croix de la fiche."""
+    import numpy as np
+    x, y = cx + USE_ITEM_TAB[0], cy + USE_ITEM_TAB[1]
+    a = e.vision.sub(f, x - 50, y - 10, 100, 22)[:, :, :3].astype(np.int16)
+    if a.size == 0:
+        return False
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    return float(((r >= 220) & (g >= 190) & (b <= 160)).mean()) >= 0.4
+
+
+def feed_hive_view(e, item, food, amount):
+    """Donne `amount` `item` à une abeille par View Hive → Use Item. True si c'est donné, None si cette
+    façon de faire n'a pas marché (on essaiera l'inventaire)."""
+    from . import vision
+    icon = USE_ITEM.get(item)
+    if icon is None or not e.vision.available():
+        return None
+    e.kb.tap(code_of("KEY_R"))
+    if not _wait_for(e, lambda f: in_hive_view(e, f), 3):
+        e.dlog("View Hive: no « Exit Hive View » button after R.")
+        return None
+    e.wait(0.5)                                      # la caméra finit de se placer
+    card = None
+    for dx, y in HIVE_CELLS:
+        f, W, H, oy = _geo(e)
+        if f is None:
+            break
+        e.click_at(W // 2 + dx, round(y * H / 1080))
+        card = _wait_for(e, lambda f: vision.bee_card_close(f, oy), 1.2)
+        if card:
+            break
+    if not card:
+        e.dlog("View Hive: no bee window opened.")
+        e.debug_shot("feed_hive_view")
+        _leave_hive_view(e)
+        return None
+    # la fiche s'ouvre avec une petite animation : on attend que sa croix ne bouge plus
+    for _ in range(6):
+        e.wait(0.25)
+        f = e.frame()
+        again = vision.bee_card_close(f, e.quests.oy(f)) if f is not None else None
+        if again == card:
+            break
+        card = again or card
+    cx, cy = card
+    tab = (cx + USE_ITEM_TAB[0], cy + USE_ITEM_TAB[1])
+    if not _wait_for(e, lambda f: _use_item_open(e, f, cx, cy), 0.2):
+        for _ in range(3):                           # onglet « Use Item », jusqu'à ce qu'il soit actif
+            e.click_at(*tab)
+            if _wait_for(e, lambda f: _use_item_open(e, f, cx, cy), 1.0):
+                break
+        else:
+            e.dlog("View Hive: the « Use Item » tab didn't open.")
+            e.debug_shot("feed_use_item")
+            _leave_hive_view(e)
+            return None
+    gx, gy, gw, gh = cx + GRID[0], cy + GRID[1], GRID[2], GRID[3]
+    tpl = template("useitem/" + icon)
+
+    def spot(f):
+        p = find(e.vision.sub(f, gx, gy, gw, gh), tpl, 30)
+        return (gx + p[0] + tpl.w // 2, gy + p[1] + tpl.h // 2) if p is not None else None
+    pos = _wait_for(e, spot, 1.0)                    # tout tient dans la grille : pas de défilement
+    if pos is None:
+        e.dlog(f"View Hive: {food} not found in Use Item.")
+        e.debug_shot("feed_use_item")
+        _leave_hive_view(e)
+        return None
+    e.click_at(*pos)
+    feed_pos = _feed_window(e)
+    if feed_pos is None:
+        e.dlog("View Hive: the Feed window didn't open.")
+        e.debug_shot("feed_use_item")
+        _leave_hive_view(e)
+        return None
+    ok = _confirm_feed(e, feed_pos, amount, food)
+    e.wait(0.5)
+    _leave_hive_view(e)
+    return ok
+
+
 def feed(e, food, amount=None):
     """nm_Feed(food) : donne `amount` (ce qu'il manque à la quête). True si c'est validé."""
     amount = int(amount or FEED_AMOUNT)
@@ -453,6 +639,11 @@ def feed(e, food, amount=None):
     e.reset_character()
     e.set_phase(f"Feeding {food}")
     e.log(f"Feeding {amount} {food} to a bee (quest).")
+    if e.cfg.get("feed_hive_view", True):
+        done = feed_hive_view(e, item, food, amount)
+        if done is not None:
+            return done
+        e.log("View Hive didn't work: feeding from the inventory instead.")
     start = inventory_search(e, item)
     if start is None:
         e.log(f"[!] {food}: not found in the inventory.")
@@ -464,11 +655,8 @@ def feed(e, food, amount=None):
         f, W, H, oy = _geo(e)
         if f is None:
             break
-        fx = (54 * W) // 100 - 300
-        win = e.vision.sub(f, fx, oy + (46 * H) // 100 - 59, 250, 100)
-        p = find(win, _t("general/feed"), 2)
-        if p is not None:
-            feed_pos = (fx + p[0], oy + (46 * H) // 100 - 59 + p[1])
+        feed_pos = _feed_at(e, f)
+        if feed_pos is not None:
             break
         sy = locate_item(e, f, item, oy + 150)
         if sy is None:
@@ -476,29 +664,10 @@ def feed(e, food, amount=None):
         drag(e, 30, sy, W // 2, (41 * H) // 100 - 10 * i)     # sur une abeille au milieu
         e.wait(0.5)
     if feed_pos is None:
-        for _ in range(20):
-            e.wait(0.1)
-            f, W, H, oy = _geo(e)
-            fx, fy = (54 * W) // 100 - 300, oy + (46 * H) // 100 - 59
-            p = find(e.vision.sub(f, fx, fy, 250, 100), _t("general/feed"), 2)
-            if p is not None:
-                feed_pos = (fx + p[0], fy + p[1])
-                break
+        feed_pos = _feed_window(e)
     ok = False
     if feed_pos is not None:
-        x, y = feed_pos
-        ok_amount, typed = enter_amount(e, x, y, amount)   # case du nombre
-        if not ok_amount:
-            e.log(f"[!] The amount box shows {typed} instead of {amount}: cancelling (nothing fed).")
-            e.click_at(x, y + 64)                    # Cancel (comme Natro)
-            f, W, H, oy = _geo(e)
-            e.mouse_move(350, oy + 100)
-            close_menu(e, "itemmenu")
-            return False
-        e.wait(0.6)
-        e.click_at(x, y)                        # Feed
-        e.log(f"Fed {amount} {food}.")
-        ok = True
+        ok = _confirm_feed(e, feed_pos, amount, food)
     else:
         e.log(f"[!] Feeding {food}: the Feed window didn't open.")
         e.debug_shot("feed")

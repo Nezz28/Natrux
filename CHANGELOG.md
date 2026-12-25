@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Beesmas 2026 (ready from the Test Realm):
+  - The new bee window (Stats / Use Item tabs) is closed again when a click opens it by mistake.
+  - Natrux never clicks the event button on the right edge of the screen (gingerbread and countdown).
+  - New quest menu: Natrux recognises it by its « Quest Menu » title (or reads the title), and judges a
+    finished objective by the end of its bar, so the flashing greens of a finished objective and the
+    green part of an objective in progress no longer fool it. The old menu is still read.
+  - Feeding bees for quests goes through View Hive: R at the hive, click a bee, « Use Item », click the
+    item, then the usual amount window. No more scrolling through the inventory. If any step fails (for
+    example before the update reaches the game), Natrux feeds from the inventory like before.
+    Switch and « Test: feed 1 Blueberry » button on the Quests page.
+- Quest bars: an objective in progress (green start, red end) was sometimes read as finished.
+- Test buttons (paths, movement, reset, feeding) start right away when the game runs in the background:
+  there is no Roblox window to press F8 in.
+
 - Stray clicks: Natrux took the game's red « ? » button (in front of a yellow hive) and the « Discard »
   button of a sticker for the close button of a bee's window. It opened the tutorial, which hid the hive
   and the cannon, or asked to throw a sticker away. It now checks the shape of the close button and
