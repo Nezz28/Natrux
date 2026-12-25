@@ -301,6 +301,7 @@ class NatroCtx:
         self.send(text, event=True)
 
     def nm_gotoramp(self):
+        self._e.hive_confirmed = False
         self.nm_walk(5, self._v["fwdkey"])
         self.nm_walk(9.2 * int(self._v["hiveslot"]) - 4, self._v["rightkey"])
 

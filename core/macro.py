@@ -1,6 +1,7 @@
 """Moteur de Natrux : reprise fidèle de la boucle de Natro Macro
 (reset → trajet → arroseur → motif → retour → conversion, collectes, boosters).
 """
+import collections
 import math
 import re
 import threading
@@ -58,6 +59,13 @@ class Engine(threading.Thread):
         self.bag = None
         self.meter = BagMeter(cfg["bag"])
         self.hotbar_last = {}
+        self.you_died = False                 # Natro : youDied (nm_deathCheck)
+        self.reset_time = 0.0                 # Natro : resetTime
+        self._last_death = 0.0
+        self._gathering = False
+        self._bag_prev = None
+        self._recent_frames = collections.deque(maxlen=4)   # dernières images, pour les preuves (voir _death_check)
+        self._bag_empty_at = 0.0
         self.cycles = 0
         self.phase = ""
         self._cat, self._cat_t, self.spent = "other", 0.0, {}    # où passe le temps (voir cycle_summary)
@@ -875,12 +883,40 @@ class Engine(threading.Thread):
         self._at_spawn = False
         self.press_reset()
 
+    def _close_reset_popup(self):
+        """Ferme une fenêtre centrée avec un bouton de fermeture (tutoriel…) avant d'envoyer les
+        touches du reset : elle les absorberait."""
+        if not self.vision.available():
+            return
+        f = self.frame()
+        pos = self.vision.blocking_close_button(f)
+        if pos is None:
+            return
+        for _ in range(2):
+            self.mouse_move(pos[0] - 3, pos[1])
+            self.wait(0.1)
+            if self.mouse_move(*pos):
+                self.kb.click(0.15)
+            self.wait(0.7)
+            f = self.frame()
+            if f is None:
+                continue
+            pos = self.vision.blocking_close_button(f)
+            if pos is None:
+                self.mouse_move(350, self.vision.oy(f) + 100)
+                self.log("Closed a blocking game window before reset.")
+                return
+        raise RuntimeError("A blocking game window did not close; cannot reset safely.")
+
     def press_reset(self):
         """Échap, R, Entrée, puis attente du respawn. Sous Sober le menu s'ouvre avec une
         animation : on laisse plus de temps entre les touches, et si le menu est resté
         ouvert (touches perdues), on le ferme et on recommence."""
+        self.reset_time = time.time()          # Natro : resetTime (nm_deathCheck ignore les 20 s suivantes)
+        self.you_died = False
         kd = (250 + self.cfg["key_delay"]) / 1000
         for attempt in range(3):
+            self._close_reset_popup()
             f = self.frame() if self.vision.available() else None
             was_home = f is None or self.vision.at_hive(f)
             self.tap("menu", 0.05)
@@ -923,7 +959,7 @@ class Engine(threading.Thread):
         return find(area, template("claimhive"), 2) is not None
 
     def has_hive(self):
-        """Après un reset : à sa ruche = on a une ruche ; au point de départ commun = pas de ruche."""
+        """Verify ownership at respawn; an unrecognized spawn is not proof of a hive."""
         self.raw_reset()
         f = self.frame()
         if f is None or self.vision.at_hive(f):
@@ -933,7 +969,15 @@ class Engine(threading.Thread):
 
     def _take(self, slot):
         self.tap("interact", 0.1)
-        self.wait(1)
+        deadline = self.clock + 3
+        while True:
+            f = self.frame()
+            if f is not None and self.vision.at_hive(f):
+                break
+            if self.clock >= deadline:
+                self.log(f"Hive slot {slot}: no ownership prompt after claiming.")
+                return False
+            self.wait(0.2)
         old = int(self.cfg.get("hive_slot", 0))
         self.cfg["hive_slot"] = slot
         self.save_cfg()
@@ -954,8 +998,8 @@ class Engine(threading.Thread):
             self.send_keys(f"{{{self.k('zoom_out')} 8}}")
             self.walk_slot_move(preferred)
             self.wait(0.5)
-            if self.claim_prompt():
-                return self._take(preferred)
+            if self.claim_prompt() and self._take(preferred):
+                return True
             # 2) on longe les ruches 1 → 6 et on prend la première libre
             self.raw_reset()
             self.send_keys(f"{{{self.k('zoom_out')} 8}}")
@@ -964,13 +1008,29 @@ class Engine(threading.Thread):
                 if slot > 1:
                     self.nm_walk(9.2, "left")
                 self.wait(0.5)
-                if self.claim_prompt():
-                    return self._take(slot)
+                if self.claim_prompt() and self._take(slot):
+                    return True
             self.log(f"No free hive found (try {attempt + 1}).")
         self.log("[!] Couldn't claim a hive: claim one yourself, then press F1 again.")
         return False
 
     # =============================================================== reset
+    def _guard_stray_window(self):
+        """Entre deux passages : si un clic perdu a ouvert une fenêtre (tutoriel, infos d'une abeille),
+        elle bloque la marche et le clic automatique continue dessus ; on la ferme. Sinon on remet la
+        souris à sa place habituelle (350, offsetY+100, comme Natro) : le clic automatique clique là
+        où elle est, et ne doit jamais rester sur le « ? »."""
+        if not self.vision.available():
+            return
+        f = self.frame()
+        if f is None:
+            return
+        oy = self.vision.oy(f)
+        if vision_mod.bee_card_close(f, oy) is not None:
+            self.close_bee_card()
+        else:
+            self.mouse_move(350, oy + 100)
+
     def close_bee_card(self):
         """Ferme ce qu'un clic perdu a pu ouvrir : question Yes / No, infos d'une abeille, tutoriel,
         inventaire ou stickers."""
@@ -1009,6 +1069,7 @@ class Engine(threading.Thread):
         self.kb.release_all()
         self.close_bee_card()
         if self.hive_confirmed and not force:
+            self._close_reset_popup()
             self.dlog("Already at the hive: no reset needed.")
             if convert:
                 self.convert()
@@ -1029,16 +1090,34 @@ class Engine(threading.Thread):
                 else:
                     self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
                 break
-            f = self.frame()
             mode = self.cfg.get("spawn_mode", "auto")
-            spawn = (mode == "spawn") or (mode == "auto" and f is not None
-                                           and not self.vision.at_hive(f) and self.detect_spawn())
-            if spawn:
+            f = self.frame()
+            # nm_Reset (Natro) : si !atHive() && nm_DetectSpawn() -> ZoomOut 8 +
+            # spawnMoveTo(slot), puis confirmation atHive() ; sinon
+            # nm_SetHiveCameraDirection(4). Adaptation Sober : le bitmap colhey
+            # d'origine (capture Windows, fond animé inclus) ne matchait jamais
+            # sous Sober ; recapturé depuis une frame Sober (texte seul), et la
+            # confirmation utilise at_hive() (colhey OU makehoney/collectpollen,
+            # qui matchent aussi sous Sober) — flux de Natro inchangé.
+            # Les modes "spawn"/"hive" sont des ajouts Natrux (sans vision complète).
+            if mode == "spawn":
                 self.send_keys(f"{{{self.k('zoom_out')} 8}}")
                 self.walk_slot_move()
                 self.wait(0.5)
-                break
-            if self.set_hive_camera_direction(4):
+                f = self.frame()
+                if f is not None and self.vision.at_hive(f):
+                    break
+            elif mode == "hive":
+                if self.set_hive_camera_direction(4):
+                    break
+            elif f is not None and not self.vision.at_hive(f) and self.detect_spawn():
+                self.send_keys(f"{{{self.k('zoom_out')} 8}}")
+                self.walk_slot_move()
+                self.wait(0.5)
+                f = self.frame()
+                if f is not None and self.vision.at_hive(f):
+                    break
+            elif self.set_hive_camera_direction(4):
                 break
             self.log("Hive not detected after the reset, trying again.")
             self.debug_shot("hive")
@@ -1154,6 +1233,7 @@ class Engine(threading.Thread):
                         elif self.meter.ready():
                             from PIL import Image
                             pct = self.meter.percent(Image.fromarray(f.astype("uint8")))
+                self._death_check(f, pct)
                 if pct is not None:
                     last = getattr(self, "_bag_logged", None)
                     if last is None or abs(pct - last) >= 10:
@@ -1209,6 +1289,43 @@ class Engine(threading.Thread):
                     Engine.last_hourly = key             # un seul par heure, même après une reconnexion
                     threading.Thread(target=self.send_hourly_report, daemon=True).start()
             self._stop_ev.wait(interval)
+
+    def _death_check(self, f, pct):
+        """nm_deathCheck de Natro (submacros/background.ahk) : « died! » dans la moitié basse droite de
+        l'écran, plus de 20 s après le dernier reset, au plus une détection toutes les 10 s. Natro le
+        fait une fois par tour de sa boucle d'arrière-plan (sleep 1000) : ici, une fois par tour de
+        _bag_monitor (bag_check_interval_s = 1 s par défaut). Rien d'autre ne compte comme une mort :
+        en fin de partie plusieurs objets vident le sac sans mort (conversion instantanée…).
+
+        Diagnostic seulement (aucune décision) : si le sac tombe à ~0 % pendant une récolte sans que le
+        message ait été vu, on garde les dernières images (settings/debug_bagempty_*.png) pour voir si
+        le message était à l'écran (modèle à refaire) ou si ce n'était pas une mort."""
+        now = time.time()
+        if f is not None and now - self.reset_time > 20 and now - self._last_death > 10:
+            H, W = f.shape[:2]
+            try:
+                if find(self.vision.sub(f, W // 2, H // 2, W - W // 2, H - H // 2),
+                        template("natro/files/died"), 50) is not None:
+                    self._last_death = now
+                    self.you_died = True
+                    self.log("You died (\"died!\" message seen).")
+            except Exception:  # noqa: BLE001
+                pass
+        if f is not None:
+            self._recent_frames.append(f)
+        prev, self._bag_prev = self._bag_prev, pct
+        if (self._gathering and pct is not None and prev is not None and prev >= 15 and pct <= 3
+                and now - self.reset_time > 20 and now - self._bag_empty_at > 30 and not self.you_died):
+            self._bag_empty_at = now
+            self.log(f"Bag emptied while gathering ({prev} % → {pct} %), no death banner seen: not treated "
+                     "as a death (frames: settings/debug_bagempty_*.png).")
+            try:
+                from PIL import Image
+                for i, fr in enumerate(self._recent_frames):
+                    Image.fromarray(fr.clip(0, 255).astype("uint8")).save(
+                        C.os.path.join(C.SETTINGS_DIR, f"debug_bagempty_{i}.png"))
+            except Exception:  # noqa: BLE001
+                pass
 
     def bag_percent(self):
         if self.bag and time.time() - self.bag[1] < 10:
@@ -1297,6 +1414,10 @@ class Engine(threading.Thread):
                 quest_t[0] = self.clock
                 if self.quests.watch_done(slot):
                     return "Quest objective complete"
+            if self.you_died:                     # Natro : youDied -> « You Died! »
+                return "You Died!"
+            if self.night.pending:                # nm_NightInterrupt de Natro : la nuit passe avant la récolte
+                return "Night started"
             if self.bosses.mondo_due():
                 return "Mondo Chick is out"
             pct = self.bag_percent()
@@ -1304,7 +1425,18 @@ class Engine(threading.Thread):
                 return f"Bag at {pct} %"
             return None
 
+        def urgent_check():
+            """Pattern « ;@NoInterrupt » : Natro le laisse finir sauf pour la mort, la nuit et la
+            déconnexion (bypass), qui l'interrompent tout de suite."""
+            if self.you_died:
+                return "You Died!"
+            if self.night.pending:
+                return "Night started"
+            return None
+
         reason = "Time's up"
+        self._gathering = True
+        self._bag_prev = None
         no_interrupt = False
         try:
             with open(natro.pattern_path(slot["pattern"]), encoding="utf-8-sig", errors="replace") as fh:
@@ -1349,7 +1481,7 @@ class Engine(threading.Thread):
                         self.kb.down(BTN_LEFT)
                     elif tool == "Click":
                         self.start_autoclick()
-                    self.gather_check = None if no_interrupt else check
+                    self.gather_check = urgent_check if no_interrupt else check
                     try:
                         passes += 1
                         self.run_script("pattern", slot["pattern"], extra)
@@ -1362,6 +1494,7 @@ class Engine(threading.Thread):
                         self.gather_check = None
                         self.stop_autoclick()
                         self.kb.up(BTN_LEFT)
+                    self._guard_stray_window()             # tutoriel ouvert par un clic perdu, souris au repos
                     # entre deux passages (souris libre) : on regarde la quête, quitte à faire
                     # défiler le journal s'il a bougé
                     if watch and self.quests.watch_done(slot, scroll=True):
@@ -1396,6 +1529,7 @@ class Engine(threading.Thread):
         self.kb.release_all()
         if watch:
             self.quests.watch_stop()
+        self._gathering = False
         self.log(f"Gathering finished ({reason}).")
         spent = self.clock - getattr(self, "_gather_t0", self.clock)
         self.stats.field_time[field] = self.stats.field_time.get(field, 0) + spent
@@ -1405,10 +1539,16 @@ class Engine(threading.Thread):
                        f"Return: {slot.get('return_type', 'Walk')}", webhook.GREEN)
         self.record_start("walkback", 120)         # fin du motif + retour à la ruche
         self.set_shift_lock(False)
-        if rot_dir != "None":
+        # nm_gather de Natro : bypass si le gather est interrompu par la nuit, une déconnexion,
+        # une mort ou un miel inactif. Pas de retour à pied (le personnage est au milieu du
+        # motif, le trajet partirait d'un mauvais endroit) : on reset.
+        bypass = any(k in str(reason).lower() for k in ("night", "disconnect", "died", "inactive honey"))
+        if bypass:
+            self.log(f"Gather interrupted ({reason}): skipping the walk back, resetting (like Natro).")
+        elif rot_dir != "None":
             self.send_keys(f"{{{self.k('rot_right' if rot_dir == 'Left' else 'rot_left')} {rot_n}}}")
         self.convert_gather_flag = True
-        if slot.get("return_type", "Walk") == "Walk":
+        if not bypass and slot.get("return_type", "Walk") == "Walk":
             # le trajet de retour de Natro part du champ : si le motif nous a fait dériver
             # (ou sortir du champ), on revient d'abord sur l'arroseur
             if self.cfg.get("sprinkler_type") == "Supreme" and self.vision.available():
@@ -1593,6 +1733,7 @@ class Engine(threading.Thread):
             # trajets suivants partent ainsi du même endroit qu'avec Natro
             passed, dist = False, 0.0
             v, t = self.current_speed(), self.clock
+            first = self.frame()
             self.kb.down(self.key(way))
             try:
                 while dist < 4 * tiles:
@@ -1610,8 +1751,19 @@ class Engine(threading.Thread):
                         v, t = v2, t2
             finally:
                 self.kb.up(self.key(way))
-            self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} ({dist / 4:.0f} tiles)")
+            # mouvement réellement vu à l'écran : ~0 = bloqué contre un décor (la distance ci-dessus
+            # est calculée au temps et à la vitesse, pas mesurée)
+            moved = self._view_change(first, self.frame())
+            self.dlog(f"Hive {slot}: {'just passed it' if passed else 'not seen'} going {way} "
+                      f"({dist / 4:.0f} tiles timed, view moved {moved:.0f})")
         return False
+
+    @staticmethod
+    def _view_change(a, b):
+        """Écart moyen (0-255) entre deux images réduites ; 0 si l'une manque."""
+        if a is None or b is None or a.shape != b.shape:
+            return 0.0
+        return float(abs(a[::24, ::24, :3].astype("float32") - b[::24, ::24, :3].astype("float32")).mean())
 
     def find_hive_slot(self):
         """nm_findHiveSlot : longe les ruches jusqu'à voir « Make Honey », puis convertit."""
@@ -1621,6 +1773,9 @@ class Engine(threading.Thread):
                 self.nm_walk(9.2 * slot - 4, "left")
             self.convert(blind=True)
             return True
+        # Une fenêtre ouverte par un clic perdu (tutoriel, infos d'abeille) bloque toute marche :
+        # le balayage ne verrait jamais la ruche. On la ferme d'abord (rien à faire sinon).
+        self.close_bee_card()
         confirmed = False
         f = self.frame()
         if f is not None and self.vision.confirm_at_hive(f):
