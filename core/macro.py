@@ -792,31 +792,35 @@ class Engine(threading.Thread):
         return ok
 
     def set_hive_camera_direction(self, rotations=4):
-        """Caméra dos à la ruche : d'abord par le mur de ruches (marche sous Sober), sinon comme Natro."""
-        if self.face_away_from_hives():
+        """Après le reset, chercher le mur de ruches, puis essayer la méthode de Natro si nécessaire."""
+        if self.face_hive_wall():
             return True
         return self.set_hive_camera_direction_natro(rotations)
 
-    def face_away_from_hives(self):
-        """Tour complet par huitièmes : la direction avec le plus de « nid d'abeille » est le mur de
-        ruches. On s'y tourne puis on fait demi-tour."""
-        scores, f = [], None
-        for _ in range(8):
-            f = self._frame_after_turn(f)
-            scores.append(self.vision.honeycomb(f) if f is not None else 0.0)
-            self.send_keys(f"{{{self.k('rot_right')}}}")
-        # lissé avec les voisins : face au mur de ruches, le jaune est au plus fort ET entouré de
-        # jaune (une ruche décorée, d'une autre couleur, ne fausse plus le résultat)
-        smooth = [scores[i - 1] / 2 + scores[i] + scores[(i + 1) % 8] / 2 for i in range(8)]
-        best = max(range(8), key=lambda i: smooth[i])
-        self.dlog("Hive wall: " + " ".join(f"{s:.0%}" for s in scores))
-        flat = max(scores) - min(scores) < 0.05
-        if scores[best] < 0.06 or flat:
-            self.log(f"Hive wall not clear enough (best {scores[best]:.0%}), trying Natro's method.")
+    def face_hive_wall(self):
+        """Comparer les deux orientations opposées attendues après la réapparition.
+        Les trajets partent face au mur, avec la rampe du canon à droite."""
+        half = f"{{{self.k('rot_right')} 4}}"
+        first = self._frame_after_turn(None)
+        if first is None:
+            self.log("Missing initial hive view, trying Natro's method.")
             return False
-        turn = (best + 4) % 8                    # après 8 crans on est revenu au départ
-        if turn:
-            self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
+        ahead = self.vision.honeycomb(first)
+        self.send_keys(half)
+        opposite = self._frame_after_turn(first)
+        if opposite is None:
+            self.send_keys(half)
+            self.log("Missing opposite hive view, trying Natro's method.")
+            return False
+        behind = self.vision.honeycomb(opposite)
+        self.dlog(f"Hive wall: ahead {ahead:.1%}, behind {behind:.1%}")
+        # Restaurer la vue initiale avant de passer à la méthode de Natro.
+        if max(ahead, behind) < 0.03 or abs(ahead - behind) < 0.01:
+            self.log("Hive wall not clear enough, trying Natro's method.")
+            self.send_keys(half)
+            return False
+        if ahead > behind:
+            self.send_keys(half)
         self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
         return True
 
