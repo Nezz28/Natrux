@@ -94,46 +94,51 @@ def haste_stacks(strip):
     return haste, coconut
 
 
+# Each mask describes the rightmost digit in a 38 px Sober buff tile.
+# Rows 24..34, columns 26..34, row-major, brightest pixels set (2..9, 0).
+_STACK_MASKS = (
+    0x1f9860321038383131b01feff, 0x1f18c06671388c3201319fc38,
+    0x6767a6d36b3719feff033dbed, 0x3f980f87f11805f2f3039f8f1,
+    0x4ec666760be1fcc641319fc38, 0x3f80ce466124b39bc9e4f67b7,
+    0x1f18cc63e1f18c8241318f838, 0x1fcc641319fc3f83f3731b9c9,
+    0x1f8c6c16cb65b2d96098cfd1c,
+)
+
+
+def stack_count(tile, offset=0):
+    """Read the outlined counter on a known runner tile, even as its timer drains."""
+    # Newly collected buffs animate upward by up to two pixels.
+    strip = tile[22 - offset:35 - offset, 25:36, :3].mean(axis=2) > 175
+    windows = np.stack([strip[y:y+11, x:x+9] for y in range(3) for x in range(3)])
+    packed = np.packbits(windows.reshape(9, -1), axis=1)
+    # np.packbits pads each 99-bit window with five trailing zeros.
+    bits = [int.from_bytes(row.tobytes(), "big") >> 5 for row in packed]
+    distance, count = min(((b ^ m).bit_count(), n) for b in bits for n, m in enumerate(_STACK_MASKS, 2))
+    # Reject blank tiles and background edges with under 80 matching pixels.
+    return count if distance <= 19 else 1
+
+
+def _tiles(area):
+    # Movement captures start four pixels below the top of the buff icons.
+    n = area.shape[1] // 38
+    return area[:34, :38*n, :3].reshape(34, n, 38, 3).transpose(1, 0, 2, 3)
+
+
 def haste_sober(area):
-    """Haste (et coconut haste) reconnue d'après la vraie icône sous Sober : fond gris clair
-    neutre exact (240,240,240) avec le bonhomme qui court en gris moyen, et le nombre de piles
-    « x2 »…« x10 » en blanc (243) en bas à droite. Le cadre « E » (238,238,242, pas neutre), le
-    bouton « ? » (blanc pur) et l'icône des notes (presque pas de gris) ne passent pas.
-    Renvoie (piles de haste, coconut haste)."""
-    if np is None or area.shape[0] < 20:
+    """Count distinct runners on the icon grid, ignoring background brightness."""
+    if np is None or area.shape[0] < 34:
         return 0, False
-    r, g, b = area[..., 0], area[..., 1], area[..., 2]
-    neutral = (np.abs(r - g) <= 1) & (np.abs(g - b) <= 1)
-    light = (neutral & (np.abs(r - 240) <= 2)).sum(axis=0)
-    grey = (neutral & (r >= 110) & (r <= 165)).sum(axis=0)
-    W, win = area.shape[1], 36
-    if W <= win:
+    tiles = _tiles(area)
+    # The shaded head, body and both arms share a stable grey gradient.
+    samples = tiles[:, [3, 6, 9, 13, 16, 11, 12], [23, 23, 21, 20, 21, 11, 31]].astype(np.int16)
+    delta = samples - np.array([159, 151, 145, 137, 130, 140, 145])[:, None]
+    close = ((delta >= -26) & (delta <= 6)).all(axis=2)
+    head_edge = np.ptp(tiles[:, 5, 16:31, 1], axis=1) > 13
+    gradient = np.ptp(delta[:, :5].mean(axis=2), axis=1) < 21
+    runners = np.flatnonzero(head_edge & gradient & (close.sum(axis=1) >= 6))
+    if not len(runners):
         return 0, False
-    cl = np.concatenate(([0], np.cumsum(light)))
-    cg = np.concatenate(([0], np.cumsum(grey)))
-    L = cl[win:] - cl[:-win]
-    G = cg[win:] - cg[:-win]
-    ok = (L >= 200) & (G >= 120) & (G >= 0.25 * L)
-    icons = []
-    x = 0
-    while x < len(ok):
-        if ok[x]:
-            s = x
-            while x < len(ok) and ok[x]:
-                x += 1
-            best = s + int(np.argmax(G[s:x]))
-            icons.append(best)
-        x += 1
-    if not icons:
-        return 0, False
-    x0 = icons[0]
-    icon = area[:, max(x0 - 4, 0):min(x0 + win + 6, W)]
-    stacks = 1
-    for d in range(9, 0, -1):                   # 9 … 2, puis 1 (= « x10 »), couleur exacte comme Natro
-        if _find(icon, d, icon.shape[1] // 2 - 6, icon.shape[0] // 3) is not None:
-            stacks = 10 if d == 1 else d
-            break
-    return stacks, len(icons) >= 2
+    return stack_count(tiles[runners[0]], offset=4), len(runners) > 1
 
 
 def buffs(area):

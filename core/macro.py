@@ -13,6 +13,7 @@ from .inputs import BTN_LEFT, code_of
 from .bosses import BossManager
 from .quests import QuestManager
 from .screen import BagMeter
+from .speed_filter import SpeedFilter
 from .vision import Vision, find, template
 
 
@@ -87,6 +88,7 @@ class Engine(threading.Thread):
         self.wait_for_game = wait_for_game
         self._down_at = {}
         self._speed_note = (None, 0.0)          # derniers buffs de vitesse signalés dans le journal
+        self._speed_filter = SpeedFilter()
         self._buffs_saved = False
 
     # =============================================================== contrôle
@@ -591,23 +593,7 @@ class Engine(threading.Thread):
             prompt = self.vision.e_prompt(f)
         except Exception:  # noqa: BLE001
             prompt = False
-        prev = getattr(self, "_last_buffs", None)
-        if prompt:
-            b = ((prev[0], prev[1]) if prev else (0, False)) + tuple(b[2:])
-        # L'icône est parfois cachée une image sur deux (chiffres de dégâts, effets) : la haste ne
-        # disparaît pas d'un coup dans le jeu, on garde donc la dernière lecture 2 s, et pareil
-        # pour l'ours (sinon la vitesse saute 49 → 29 → 49 à chaque seconde).
-        now = self.clock
-        seen = getattr(self, "_buff_seen", {})
-        if b[0]:
-            seen["haste"] = (now, b[0], b[1])
-        elif "haste" in seen and now - seen["haste"][0] < 2.0:
-            b = (seen["haste"][1], seen["haste"][2]) + tuple(b[2:])
-        if b[3]:
-            seen["bear"] = now
-        elif "bear" in seen and now - seen["bear"] < 2.0:
-            b = tuple(b[:3]) + (True,) + tuple(b[4:])
-        self._buff_seen = seen
+        b = self._speed_filter.update(b, self.clock, self.dlog, prompt)
         self._last_buffs = b
         v = movespeed.speed(base, b, haste_cap)
         self._note_speed(b, v, area)

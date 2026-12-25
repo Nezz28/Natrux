@@ -432,10 +432,8 @@ def to_stats(found):
 
 # ---------------------------------------------------------------- Haste, en rapide (marche)
 def haste(frame, oy=0):
-    """Piles de Haste (0 = pas de Haste) pour la vitesse de marche, en quelques ms : retrouve le
-    bonhomme qui court même quand le fond gris clair de l'icône s'est vidé (fin du buff), là où
-    movespeed.haste_sober ne voit plus rien. Les piles sont lues avec les chiffres de Natro ;
-    pas de nombre = 1 pile. Renvoie (piles, coconut haste)."""
+    """Reconnaissance de secours du coureur par ses contours, avec la même
+    lecture du compteur que movespeed.haste_sober. Renvoie (piles, coconut haste)."""
     if frame is None:
         return 0, False
     R = refs()
@@ -465,9 +463,5 @@ def haste(frame, oy=0):
         return 0, False
     from . import movespeed
     P = f[y:y + SIZE, found[0] * SIZE:(found[0] + 1) * SIZE, :3].astype(np.int16)
-    stacks = 1
-    for d in range(9, 0, -1):                 # 9 … 2, puis 1 (= « x10 »), chiffres de Natro
-        if movespeed._find(P, d, SIZE // 2 - 6, SIZE // 3) is not None:
-            stacks = 10 if d == 1 else d
-            break
+    stacks = movespeed.stack_count(P)
     return stacks, len(found) >= 2
