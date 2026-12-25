@@ -142,6 +142,37 @@ def color_field(color, bees):
     return None
 
 
+BAR_RIGHT = 290           # près du bout droit d'une barre (elle va de x≈24 à x≈310)
+RED = [0xF46C55]
+
+
+def _green(rgb):
+    """Vert vif : une barre finie clignote entre plusieurs verts (Beesmas 2026), et la partie déjà faite
+    d'une barre en cours est verte aussi (#6EFF60)."""
+    r, g, b = (int(v) for v in rgb[:3])
+    return g >= 180 and g - r >= 50 and g - b >= 30
+
+
+def _red(rgb):
+    """Rouge d'une barre pas finie (#F46C55), même un peu teinté par l'image."""
+    r, g, b = (int(v) for v in rgb[:3])
+    return r >= 190 and r - g >= 90 and r - b >= 100
+
+
+def bar_state(f, y, x=BAR_INSET + 10):
+    """État d'une barre d'objectif à la hauteur y : "todo", "done" ou "unknown" (pas une barre).
+    Le bout droit dit si c'est fini : encore du rouge = pas fini, même si le début est vert."""
+    left = f[y, x, :3]
+    right = f[y, min(BAR_RIGHT, f.shape[1] - 1), :3]
+    if _red(right) or _near(left, RED):
+        return "todo"
+    if _near(left, NEUTRAL):
+        return "unknown"
+    if _green(left) or _green(right) or _near(left, COMPLETE):
+        return "done"
+    return "todo" if _near(left, INCOMPLETE) else "done"
+
+
 def _near(rgb, colors):
     for c in colors:
         if all(abs(int(rgb[i]) - ((c >> (16 - 8 * i)) & 255)) <= COLOR_TOL for i in range(3)):
@@ -186,7 +217,20 @@ class QuestManager:
         return self.e.vision.oy(f)
 
     def _questlog_open(self, f):
-        return find(self.sub(f, 0, self.oy(f) + 72, 350, 80), _t("questlog"), 2) is not None
+        """Journal ouvert : l'icône de Natro (ancien menu) ou le titre « Quest Menu » (Beesmas 2026).
+        Le menu est un peu transparent : si l'image du titre ne colle pas, on lit le texte."""
+        oy = self.oy(f)
+        if find(self.sub(f, 0, oy + 72, 350, 80), _t("questlog"), 2) is not None:
+            return True
+        top = self.sub(f, 0, oy, 400, 260)
+        if find(top, _t("questmenu"), 30) is not None:
+            return True
+        from PIL import Image
+        from . import report
+        if not report.ocr_available():
+            return False
+        txt = report.ocr_text(Image.fromarray(top.clip(0, 255).astype("uint8")), 6).lower()
+        return "quest menu" in " ".join(txt.split())
 
     def open_questlog(self):
         """nm_OpenMenu("questlog") : clic sur l'icône du journal (2e icône en haut à gauche)."""
@@ -343,12 +387,9 @@ class QuestManager:
                 if py >= H:
                     break
                 rgb = f[py, BAR_INSET + 10, :3]
-                if _near(rgb, INCOMPLETE):
-                    state = "todo"
-                elif _near(rgb, COMPLETE):
-                    state = "done"
-                else:
+                if not (_near(rgb, INCOMPLETE) or _near(rgb, COMPLETE) or _green(rgb)):
                     break                      # plus une barre : l'en-tête de la quête suivante
+                state = bar_state(f, py)
                 out.append((n, "Objective", str(n), state))
                 y += BAR_SIZE
             return {"name": None, "steps": out}
@@ -376,9 +417,7 @@ class QuestManager:
         for n, action, where in steps:
             x, y = BAR_INSET + 10, BAR_SIZE * (n - 1) + start + BAR_GAP + 5
             if 0 <= y < H:
-                rgb = f[y, x, :3]
-                state = ("todo" if _near(rgb, INCOMPLETE) else
-                         "unknown" if _near(rgb, NEUTRAL) else "done")
+                state = bar_state(f, y, x)
             else:
                 state = "unknown"
             out.append((n, action, where, state))
@@ -654,8 +693,7 @@ class QuestManager:
             y = BAR_SIZE * (n - 1) + start + BAR_GAP + 5
             if not 0 <= y < H:
                 return None                    # barre hors de l'écran : on fera défiler
-            rgb = f[y, BAR_INSET + 10, :3]
-            out[n] = "todo" if _near(rgb, INCOMPLETE) else "unknown" if _near(rgb, NEUTRAL) else "done"
+            out[n] = bar_state(f, y)
         return out
 
     def bar_numbers(self, giver, n):

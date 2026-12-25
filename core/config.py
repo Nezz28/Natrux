@@ -87,6 +87,7 @@ def _defaults():
         "quest_gather_mins": 5,
         "quest_return": "Walk",
         "quest_watch": True,
+        "feed_hive_view": True,              # nourrir par View Hive → Use Item (Beesmas 2026), sinon l'inventaire
         "quest_giveup_min": 30,
         "mob_last": {},
         "quests_done": 0,

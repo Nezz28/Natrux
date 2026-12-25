@@ -531,9 +531,21 @@ def roblox_error_dialog(f):
     return int(white.sum()) >= bw * bh * 0.02
 
 
-def help_button(x, y, W, oy):
-    """(x, y) est-il sur le « ? » rouge du jeu, en haut à droite (il ouvre le tutoriel) ?"""
-    return W - 130 <= x <= W - 25 and oy + 60 <= y <= oy + 145
+def help_button(x, y, W, oy, H=None):
+    """(x, y) est-il sur le « ? » rouge du jeu, en haut à droite (il ouvre le tutoriel), ou sur le
+    bouton de l'événement collé au bord droit (Beesmas : pain d'épices + compte à rebours) ?"""
+    return (W - 130 <= x <= W - 25 and oy + 60 <= y <= oy + 145) or event_button(x, y, W, oy, H)
+
+
+def event_button(x, y, W, oy, H=None):
+    """Bouton de l'événement au bord droit de l'écran (Beesmas 2026, serveur de test : x W-116..W-7,
+    y oy+406..oy+489 en 1080p). Il ouvre un grand menu : on ne clique jamais dessus. On ne sait pas
+    encore s'il suit le haut ou le milieu de l'écran, alors on garde les deux zones."""
+    if x < W - 125:
+        return False
+    if oy + 395 <= y <= oy + 500:
+        return True
+    return H is not None and H // 2 - 125 <= y <= H // 2 - 20
 
 
 def bee_card_close(f, oy=22):
@@ -561,7 +573,9 @@ def bee_card_close(f, oy=22):
                 continue
             for k, bar in enumerate((yellow, blue)):
                 seg = bar[y, x1 + 1:min(x1 + 1 + 80, W)]
-                if seg.size >= 40 and seg[:60].mean() >= 0.6:
+                # la barre du titre : jaune ou bleue juste après le carré, même quand de grosses
+                # lettres noires la remplissent (nouvelle fiche d'abeille de Beesmas)
+                if seg.size >= 40 and seg[:8].sum() >= 3 and seg[:60].mean() >= 0.3:
                     hits[k].append((int(y), int(x1)))
     from collections import Counter
     for found in hits.values():
