@@ -830,17 +830,19 @@ class Engine(threading.Thread):
         """Tour complet par huitièmes : la direction avec le plus de « nid d'abeille » est le mur de
         ruches. On s'y tourne puis on fait demi-tour. Si la vue est la même qu'au dernier reset, on
         tourne tout de suite du même nombre de crans : le tour complet coûtait près de 4 s par reset."""
-        f0 = self.frame()
+        # la caméra bouge encore juste après la réapparition : on attend avant la première image,
+        # comme avant (sans cette attente, la caméra finissait mal tournée et le canon était raté)
+        f0 = self._frame_after_turn(None)
         turn = self._same_view_as_last_reset(f0)
         if turn is not None:
             if turn:
-                left = turn > 4                    # le plus court : 6 crans à droite = 2 à gauche
-                self.send_keys(f"{{{self.k('rot_left' if left else 'rot_right')} {8 - turn if left else turn}}}")
+                self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
             self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
             return True
-        scores, f = [], None
-        for _ in range(8):
-            f = self._frame_after_turn(f) if f is not None else (f0 if f0 is not None else self._frame_after_turn(None))
+        scores, f = [], f0
+        for i in range(8):
+            if i:
+                f = self._frame_after_turn(f)
             scores.append(self.vision.honeycomb(f) if f is not None else 0.0)
             self.send_keys(f"{{{self.k('rot_right')}}}")
         # lissé avec les voisins : face au mur de ruches, le jaune est au plus fort ET entouré de
@@ -857,8 +859,7 @@ class Engine(threading.Thread):
             self._respawn_view = {"slot": int(self.cfg.get("hive_slot", 0)), "thumb": self._view_thumb(f0),
                                   "hc": scores[0], "turn": turn}
         if turn:
-            left = turn > 4
-            self.send_keys(f"{{{self.k('rot_left' if left else 'rot_right')} {8 - turn if left else turn}}}")
+            self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
         self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
         return True
 
