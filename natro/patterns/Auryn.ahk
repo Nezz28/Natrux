@@ -77,7 +77,7 @@ loop reps {
 	send "{" AFCFBKey " up}"
 	Walk(AurynDelay*9/2000*size*A_Index*1.1)
 	send "{" TCFBKey " down}"
-	Walk(AurynDelay*9/2000*size*A_Index*1.1*1.4)
+	Walk(AurynDelay*9/2000*size*A_Index*1.1*3*1.4)
 	send "{" TCFBKey " up}"
 	Walk(AurynDelay*9/2000*size*A_Index*1.1)
 	send "{" AFCFBKey " down}"

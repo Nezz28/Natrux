@@ -19,10 +19,21 @@
   Roblox draws the word « Pollen » one pixel off in places, and Natro's picture of it no longer matched.
   Natrux now knows both, and reads the word if Roblox changes it again. The height of the top bar, which
   most readings rely on, is measured again instead of guessed.
-- Faster resets: after each reset Natrux turned the camera all the way around (8 steps, close to 4 s) to
-  find the hive wall. It now remembers the view it respawns with: when it's the same, it turns straight to
-  the right direction. A full turn is still done the first time, after 5 quick ones, and after a missed
-  walk back.
+- Camera after a reset: Natrux now leaves the hive the way Natro does, facing the hives with the cannon ramp on
+  the right. You respawn already facing your hive, so the camera no longer turns at all; it used to spin to
+  look for the hive wall, sometimes ended up backwards, then missed the cannon and walked to the wrong field.
+  With an empty bag, it no longer spins around looking for the common spawn once it knows you have a hive. The
+  cannon is tried 10 times, like Natro, before walking instead. If it's missed, the views and the walk are
+  saved in settings/debug_camera.png and settings/debug_cannon.gif.
+- Drifting out of the field: since mid-December Natrux read every Haste as x1, because Roblox draws the stack
+  numbers slightly differently and Natro's pictures of them no longer matched. At Haste x7 every step was half
+  as long again as it should be, with every pattern. The number is now recognised by its shape.
+- Auryn pattern: one stretch of the return loop was three times too short (in Natro too), so each pass ended
+  about 15 tiles from where it started. It now ends where it began.
+- Drift compensation looks further for your sprinkler when it isn't near the middle of the screen; it used to
+  give up beyond 5 or 6 tiles and never came back.
+- Inventory: with the new « Grid View » ticked, Natrux found no planter at all, because the grid only shows
+  icons and Natrux reads names. It now unticks it by itself before looking for an item.
 - Honey Wreath: after it, Natrux goes back to the hive with a reset instead of Natro's walk, which ended
   stuck behind a hive. The hive was never found and Natrux reset anyway, 20 s later.
 - Claiming a hive: when the chosen hive is taken, Natrux now tries hive 3 first (Natro's paths end in

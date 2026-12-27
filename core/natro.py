@@ -301,6 +301,7 @@ class NatroCtx:
         self.send(text, event=True)
 
     def nm_gotoramp(self):
+        self._e.record_start("cannon", 40)      # gardé seulement si le canon est raté (debug_cannon.gif)
         self.nm_walk(5, self._v["fwdkey"])
         self.nm_walk(9.2 * int(self._v["hiveslot"]) - 4, self._v["rightkey"])
 

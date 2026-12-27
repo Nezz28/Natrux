@@ -388,14 +388,19 @@ class Vision:
         sconf = W ** 2 // 3200
         return any(count_blocks(area, _rgb(c), 5, limit=sconf) >= sconf for c in SPAWN_COLORS)
 
-    def honeycomb(self, f):
-        """Part de l'écran (60 % du haut) couverte par la couleur « nid d'abeille » des ruches.
-        Marche sous Sober, où les couleurs exactes de Natro ne correspondent pas."""
+    def hive_cells(self, f):
+        """Part de l'écran (9 à 65 % de la hauteur) où le jaune des ruches est mêlé à autre chose : des
+        alvéoles avec leurs abeilles. honeycomb() comptait tout le jaune : le bois doré d'une ruche, tout
+        près de la caméra, donnait 50 % en tournant le dos aux ruches (27 décembre 2026). Vraies vues :
+        17 à 24 % face à sa ruche, 0 à 4 % dos à elle."""
         H = f.shape[0]
-        a = f[int(H * 0.05):int(H * 0.65), :, :3]
+        a = f[int(H * 0.09):int(H * 0.65), :, :3]
         r, g, b = a[..., 0], a[..., 1], a[..., 2]
         m = (r > 150) & (g > 90) & (g < 215) & (b < 90) & (r - g > 25) & (r - b > 110)
-        return float(m.mean())
+        n = max(4, H // 27)
+        h, w = m.shape[0] // n * n, m.shape[1] // n * n
+        q = m[:h, :w].reshape(h // n, n, w // n, n).mean(axis=(1, 3))
+        return float(((q > 0.12) & (q < 0.85)).mean())
 
     def esc_menu(self, f):
         """Menu Échap de Roblox ouvert ? Grand panneau sombre au centre, côtés moins sombres

@@ -62,13 +62,13 @@ class Engine(threading.Thread):
         self.cycles = 0
         self.phase = ""
         self._cat, self._cat_t, self.spent = "other", 0.0, {}    # où passe le temps (voir cycle_summary)
-        self._at_spawn = False                # on vient de réapparaître à sa ruche, sans avoir bougé
+        self._at_spawn = None                 # heure où on a réapparu à sa ruche, sans avoir bougé depuis
+        self._hive_known = False              # on a une ruche : un reset y ramène forcément
         self.stopped_by_user = False
         self.gather_check = None
         self._last_check = 0.0
         self.input_delay = 10            # ms entre deux touches (SendInput)
         self.shift_locked = False
-        self.hive_down = False
         # comme HiveConfirmed dans Natro : on sait qu'on est devant sa ruche (après un reset
         # réussi ou un retour à pied qui a trouvé « Make Honey »). Tant que c'est vrai, un reset
         # ne sert à rien : on le saute. Tout trajet (run_script / play_path) le remet à faux.
@@ -574,7 +574,7 @@ class Engine(threading.Thread):
         if area.shape[0] < movespeed.AREA_H:
             return base
         b = movespeed.buffs(area)
-        if not b[0]:
+        if b[0] == 0:
             # fin de Haste : le fond gris clair de l'icône s'est vidé et la lecture de Natro ne la
             # voit plus ; on cherche le dessin du bonhomme (≈ 5 ms, relu au plus 4 fois par seconde)
             last_t, last_v = getattr(self, "_haste_fb", (-1.0, (0, False)))
@@ -584,8 +584,12 @@ class Engine(threading.Thread):
                 except Exception:  # noqa: BLE001
                     last_v = (0, False)
                 self._haste_fb = (self.clock, last_v)
-            if last_v[0]:
+            if last_v[0] != 0:
                 b = (last_v[0], b[1] or last_v[1]) + tuple(b[2:])
+        if b[0] is None:
+            # Haste bien là mais nombre caché (chiffres de dégâts…) : on garde le dernier lu
+            seen = getattr(self, "_buff_seen", {}).get("haste")
+            b = (seen[1] if seen and self.clock - seen[0] < 10 else 1,) + tuple(b[1:])
         # Le cadre gris clair « E … » (boutique, distributeur) ressemble à l'icône de haste :
         # tant qu'il est affiché, on garde la haste lue juste avant.
         try:
@@ -642,6 +646,13 @@ class Engine(threading.Thread):
             except Exception:  # noqa: BLE001
                 pass
 
+    def _walk_speed_note(self):
+        """Vitesse utilisée pour les derniers pas, et les buffs lus (pour le journal)."""
+        b = getattr(self, "_last_buffs", None)
+        what = movespeed.describe(b) if b else ""
+        v = movespeed.speed(max(float(self.cfg["move_speed"]), 1.0), b) if b else float(self.cfg["move_speed"])
+        return f"{v:.0f}" + (f", {what}" if what else "")
+
     def nm_walk(self, tiles, *actions):
         codes = [self.key(a) for a in actions]
         if getattr(self, "_in_path", None):
@@ -676,7 +687,7 @@ class Engine(threading.Thread):
             ctx.only_keys = patterns.game_keys(self.cfg)
         t0 = self.clock
         if kind != "pattern":
-            self.hive_confirmed = self._at_spawn = False
+            self.hive_confirmed, self._at_spawn = False, None
             self.dlog(f"Path {kind}-{name}: start (speed {float(self.cfg['move_speed']):g})")
         prev_path, self._in_path = getattr(self, "_in_path", None), (None if kind == "pattern" else name)
         try:
@@ -684,12 +695,15 @@ class Engine(threading.Thread):
                 fn(ctx)
             except CannonFailed:
                 self.cannon_failed = True
-                self.log("[!] The cannon wasn't found 4 times in a row: walking instead for the rest of "
+                self.log("[!] The cannon wasn't found 10 times in a row: walking instead for the rest of "
                          "this session (see settings/debug_cannon.png).")
                 self.reset_character(convert=False)
                 fn(natro.NatroCtx(self, self.natro_vars(extra)))
         finally:
             self._in_path = prev_path
+            rec = getattr(self, "_rec", None)
+            if rec and rec[0] == "cannon":         # rampe sans canon : rien à garder
+                self.record_stop(keep=False)
             for a in ("forward", "back", "left", "right", "jump", "interact", "shift"):
                 c = self.key(a)
                 if c in self.kb.held:
@@ -703,7 +717,7 @@ class Engine(threading.Thread):
         data = C.load_path(name)
         if not data:
             return False
-        self.hive_confirmed = self._at_spawn = False
+        self.hive_confirmed, self._at_spawn = False, None
         start = self.clock
         pressed = set()
         try:
@@ -736,8 +750,8 @@ class Engine(threading.Thread):
             self.shift_locked = bool(state)
 
     def goto_cannon(self, ctx):
-        """nm_gotoCannon : avance jusqu'à voir le bouton du canon."""
-        for attempt in range(4):
+        """nm_gotoCannon : avance jusqu'à voir le bouton du canon (10 essais, comme Natro)."""
+        for attempt in range(10):
             self.kb.down(self.key("jump"))
             self.kb.down(self.key("right"))
             self.wait(0.1)
@@ -764,9 +778,17 @@ class Engine(threading.Thread):
                     self.wait(0.5)
                     f = self.frame()
                     if f is not None and self.vision.cannon(f):
+                        self.record_stop(keep=False)
                         return
                     self.nm_walk(1.5, "left")
             self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
+            if attempt == 0:
+                self.save_camera_scan()             # la caméra était-elle bien tournée ?
+                if self.record_stop():              # et le trajet jusqu'au canon
+                    self.log(f"(saved the walk to the cannon, at speed {self._walk_speed_note()}: "
+                             "settings/debug_cannon.gif)")
+            else:
+                self.record_stop(keep=False)
             self.alert(f"↩️ Cannon not found (attempt {attempt + 1}): the macro reset your character.")
             self.debug_shot("cannon")
             self.reset_character(convert=False)
@@ -792,83 +814,59 @@ class Engine(threading.Thread):
             self.wait(0.05)
         return ok
 
-    def set_hive_camera_direction(self, rotations=4):
-        """Caméra dos à la ruche : d'abord par le mur de ruches (marche sous Sober), sinon comme Natro."""
-        if self.face_away_from_hives():
-            return True
-        return self.set_hive_camera_direction_natro(rotations)
+    def face_hive(self):
+        """Fin de nm_Reset : Natro part toujours face aux ruches, la rampe du canon est alors à droite
+        (gtf-*, wf-* et nm_gotoRamp comptent là-dessus). On réapparaît déjà face à sa ruche : il n'y a
+        rien à tourner. Si on ne la voit pas, demi-tour et on regarde encore, 4 fois au plus, comme Natro.
+        Natro cherche ses couleurs exactes, qui diffèrent sous Sober : ici on cherche les alvéoles.
+        False : ruche introuvable, il faut refaire un reset."""
+        views, scores, f = [], [], None
+        for look in range(4):
+            f = self._frame_after_turn(f)
+            scores.append(self.vision.hive_cells(f) if f is not None else 0.0)
+            views.append(None if f is None else f[::4, ::4, :3].clip(0, 255).astype("uint8"))
+            found = scores[-1] >= 0.10
+            self._last_turn_scan = (views, scores, look if found else -1)     # pour debug_camera.png
+            if found:
+                self.dlog(f"Facing the hive ({scores[-1]:.0%} of the view), {4 * look} camera steps")
+                self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
+                return True
+            self.send_keys(f"{{{self.k('rot_right')} 4}}")
+        return False
 
-    @staticmethod
-    def _view_thumb(f):
-        """Vue réduite (sans les barres du haut ni la barre d'objets) pour reconnaître une vue."""
-        if f is None:
-            return None
-        H, W = f.shape[:2]
-        a = f[::max(1, H // 36), ::max(1, W // 64), :3][:36, :64].astype("float32")
-        return a[4:30]
-
-    def _same_view_as_last_reset(self, f):
-        """Après un reset on réapparaît devant sa ruche, la caméra comme la dernière fois : si la vue
-        est la même qu'au dernier tour complet, on connaît déjà le nombre de crans à tourner."""
-        mem = getattr(self, "_respawn_view", None)
-        if not mem or f is None or mem["slot"] != int(self.cfg.get("hive_slot", 0)):
-            return None
-        th = self._view_thumb(f)
-        if th is None or th.shape != mem["thumb"].shape:
-            return None
-        diff = float(abs(th - mem["thumb"]).mean())
-        hc = self.vision.honeycomb(f)
-        ok = diff < 18 and abs(hc - mem["hc"]) <= max(0.03, 0.35 * mem["hc"])
-        self.dlog(f"Respawn view: {'same' if ok else 'different'} as last time (gap {diff:.1f}, "
-                  f"honeycomb {hc:.0%} / {mem['hc']:.0%})")
-        if not ok or mem.get("uses", 0) >= 5:    # un vrai tour complet de temps en temps, par prudence
-            return None
-        mem["uses"] = mem.get("uses", 0) + 1
-        return mem["turn"]
-
-    def face_away_from_hives(self):
-        """Tour complet par huitièmes : la direction avec le plus de « nid d'abeille » est le mur de
-        ruches. On s'y tourne puis on fait demi-tour. Si la vue est la même qu'au dernier reset, on
-        tourne tout de suite du même nombre de crans : le tour complet coûtait près de 4 s par reset."""
-        # la caméra bouge encore juste après la réapparition : on attend avant la première image,
-        # comme avant (sans cette attente, la caméra finissait mal tournée et le canon était raté)
-        f0 = self._frame_after_turn(None)
-        turn = self._same_view_as_last_reset(f0)
-        if turn is not None:
-            if turn:
-                self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
-            self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
-            return True
-        scores, f = [], f0
-        for i in range(8):
-            if i:
-                f = self._frame_after_turn(f)
-            scores.append(self.vision.honeycomb(f) if f is not None else 0.0)
-            self.send_keys(f"{{{self.k('rot_right')}}}")
-        # lissé avec les voisins : face au mur de ruches, le jaune est au plus fort ET entouré de
-        # jaune (une ruche décorée, d'une autre couleur, ne fausse plus le résultat)
-        smooth = [scores[i - 1] / 2 + scores[i] + scores[(i + 1) % 8] / 2 for i in range(8)]
-        best = max(range(8), key=lambda i: smooth[i])
-        self.dlog("Hive wall: " + " ".join(f"{s:.0%}" for s in scores))
-        flat = max(scores) - min(scores) < 0.05
-        if scores[best] < 0.06 or flat:
-            self.log(f"Hive wall not clear enough (best {scores[best]:.0%}), trying Natro's method.")
-            return False
-        turn = (best + 4) % 8                    # après 8 crans on est revenu au départ
-        if f0 is not None:
-            self._respawn_view = {"slot": int(self.cfg.get("hive_slot", 0)), "thumb": self._view_thumb(f0),
-                                  "hc": scores[0], "turn": turn}
-        if turn:
-            self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
-        self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
-        return True
+    def save_camera_scan(self):
+        """Les vues regardées après le dernier reset, avec la part d'alvéoles visibles : pour comprendre
+        une caméra mal tournée (settings/debug_camera.png)."""
+        scan = getattr(self, "_last_turn_scan", None)
+        if not scan:
+            return
+        views, scores, best = scan
+        try:
+            import os
+            from PIL import Image, ImageDraw
+            ok = [v for v in views if v is not None]
+            if not ok:
+                return
+            h, w = ok[0].shape[:2]
+            sheet = Image.new("RGB", (w * min(4, len(views)), h * ((len(views) + 3) // 4)), "black")
+            d = ImageDraw.Draw(sheet)
+            for i, v in enumerate(views):
+                x, y = (i % 4) * w, (i // 4) * h
+                if v is not None:
+                    sheet.paste(Image.fromarray(v), (x, y))
+                mark = "  <- your hive" if i == best else ""
+                d.rectangle((x, y, x + 260, y + 22), fill="black")
+                d.text((x + 6, y + 5), f"view {i}: {scores[i]:.0%}{mark}", fill="yellow")
+            sheet.save(os.path.join(C.SETTINGS_DIR, "debug_camera.png"))
+            self.log("(saved the camera views after the reset: settings/debug_camera.png)")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _frame_after_turn(self, before):
-        """Image une fois la caméra tournée : dès que la vue a changé puis ne bouge plus, sinon après
-        le délai habituel (0,3 s). `before` : image d'avant la touche."""
-        limit = 0.3 + self.cfg["key_delay"] / 1000
+        """Image une fois la caméra tournée : dès que la vue a changé puis ne bouge plus (au plus 1,5 s,
+        la capture du jeu arrive parfois en retard). `before` : image d'avant la touche."""
         if before is None:
-            self.wait(limit)
+            self.wait(0.3 + self.cfg["key_delay"] / 1000)
             return self.frame()
 
         def gap(a, b):
@@ -876,34 +874,17 @@ class Engine(threading.Thread):
                 return 0.0
             a, b = (x[::24, ::24, :3].astype("float32") for x in (a, b))
             return float(abs(a - b).mean())
-        t0, last, changed = self.clock, before, False
+        t0, last, changed = self.clock, before, None
         while True:
             self.wait(0.04)
             f = self.frame()
-            if self.clock - t0 >= limit:
+            if changed is None and gap(before, f) > 12:
+                changed = self.clock
+            if changed is not None and gap(last, f) < 2.5 and self.clock - changed >= 0.08:
                 return f
-            changed = changed or gap(before, f) > 12
-            if changed and gap(last, f) < 2.5 and self.clock - t0 >= 0.1:
+            if self.clock - t0 >= (2.0 if changed is not None else 1.5):
                 return f
             last = f
-
-    def set_hive_camera_direction_natro(self, rotations=4):
-        if self.hive_down:
-            self.tap("rot_down")
-        maxindex = int(8 / rotations * 2)
-        for i in range(1, maxindex + 1):
-            self.wait(0.25 + self.cfg["key_delay"] / 1000)
-            f = self.frame()
-            if f is not None and self.vision.hive_visible(f):
-                self.send_keys(f"{{{self.k('rot_right')} 4}}" + (f"{{{self.k('rot_up')}}}" if self.hive_down else ""))
-                self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
-                return True
-            extra = ""
-            if maxindex / 2 == i:
-                self.hive_down = not self.hive_down
-                extra = f"{{{self.k('rot_down') if self.hive_down else self.k('rot_up')}}}"
-            self.send_keys(f"{{{self.k('rot_right')} {rotations}}}" + extra)
-        return False
 
     def walk_slot_move(self, slot=None):
         names = {"Right": "right", "Left": "left", "Fwd": "forward", "Back": "back"}
@@ -915,7 +896,7 @@ class Engine(threading.Thread):
         """Échap + R + Entrée, sans réorienter la caméra (comme nm_claimHiveSlot)."""
         self.set_shift_lock(False)
         self.kb.release_all()
-        self._at_spawn = False
+        self._at_spawn = None
         self.press_reset()
 
     def press_reset(self):
@@ -970,9 +951,11 @@ class Engine(threading.Thread):
         self.raw_reset()
         f = self.frame()
         if f is None or self.vision.at_hive(f):
-            self._at_spawn = f is not None              # le prochain reset n'a plus qu'à s'orienter
+            self._at_spawn = self.clock if f is not None else None   # le prochain reset n'a plus qu'à s'orienter
+            self._hive_known = True
             return True
-        return not self.detect_spawn()
+        self._hive_known = not self.detect_spawn()
+        return self._hive_known
 
     def _take(self, slot):
         self.tap("interact", 0.1)
@@ -980,6 +963,7 @@ class Engine(threading.Thread):
         old = int(self.cfg.get("hive_slot", 0))
         self.cfg["hive_slot"] = slot
         self.save_cfg()
+        self._hive_known = True
         self.log(f"Claimed hive slot {slot}" + (f" (was {old} in the settings)." if old != slot else "."))
         return True
 
@@ -1067,7 +1051,10 @@ class Engine(threading.Thread):
             return
         self.spend("resets")
         for attempt in range(3):
-            fresh, self._at_spawn = self._at_spawn and not force, False
+            # réapparu à l'instant (vérification de la ruche au démarrage) : pas besoin d'un 2e reset.
+            # Au-delà de 3 s, la caméra a pu bouger (inventaire ouvert pour les planters…) : vrai reset.
+            fresh = self._at_spawn is not None and not force and self.clock - self._at_spawn < 3
+            self._at_spawn = None
             if not fresh:
                 self.log("Resetting character.")
                 self.press_reset()
@@ -1083,16 +1070,18 @@ class Engine(threading.Thread):
                 break
             f = self.frame()
             mode = self.cfg.get("spawn_mode", "auto")
-            spawn = (mode == "spawn") or (mode == "auto" and f is not None
+            # sac vide : pas de bouton « Make Honey », et detect_spawn faisait deux tours sur lui-même pour
+            # rien, puis le canon était raté. Quand on a une ruche, on réapparaît toujours devant.
+            spawn = (mode == "spawn") or (mode == "auto" and f is not None and not self._hive_known
                                            and not self.vision.at_hive(f) and self.detect_spawn())
             if spawn:
                 self.send_keys(f"{{{self.k('zoom_out')} 8}}")
                 self.walk_slot_move()
                 self.wait(0.5)
                 break
-            if self.set_hive_camera_direction(4):
+            if self.face_hive():
                 break
-            self.log("Hive not detected after the reset, trying again.")
+            self.log("Your hive isn't in view after the reset, trying again.")
             self.debug_shot("hive")
         self.hive_confirmed = True
         if convert:
@@ -1238,7 +1227,9 @@ class Engine(threading.Thread):
                             top = self.vision.oy(f) + movespeed.AREA_TOP
                             area = f[top:top + movespeed.AREA_H]
                             if area.shape[0] == movespeed.AREA_H:
-                                self.stats.add_buffs(movespeed.buffs(area))
+                                b = movespeed.buffs(area)
+                                if b[0] is not None:      # nombre de Haste illisible : prochaine fois
+                                    self.stats.add_buffs(b)
                         except Exception:  # noqa: BLE001
                             pass
                 # compteur de miel : une lecture par minute (courbe du miel par heure)
@@ -1408,8 +1399,8 @@ class Engine(threading.Thread):
                         bag = self.bag_percent()
                         self.dlog(f"Pattern pass {passes} done — bag "
                                   f"{'?' if bag is None else f'{bag} %'}, {self.clock - start:.0f} s in the field")
-                        if drift:
-                            self.drift_compensation()
+                        if drift and not self.drift_compensation():
+                            self.drift_compensation(0.35)       # plus loin : sinon il ne revenait jamais
                     finally:
                         self.gather_check = None
                         self.stop_autoclick()
@@ -1534,12 +1525,12 @@ class Engine(threading.Thread):
         l'écran, on marche vers lui jusqu'à ce qu'il y revienne. Le joueur reste ainsi au centre de
         son champ au lieu de dériver au fil des passages du motif. Pour ne jamais sortir du champ :
         rien au-delà de `reach` (part de l'écran), distance de marche limitée, arrêt si on
-        s'éloigne."""
+        s'éloigne. False si l'arroseur n'a pas été vu."""
         pos = None
         for _ in range(tries):                       # halo bleu ↔ cyan : pas visible à chaque image
             f = self.frame()
             if f is None:
-                return
+                return False
             pos = self.our_sprinkler(f, reach)
             if pos is not None:
                 break
@@ -1549,11 +1540,12 @@ class Engine(threading.Thread):
             if not getattr(self, "_drift_shot", False):      # une image par session pour comprendre
                 self._drift_shot = True
                 self.debug_shot("drift")
-            return
+            return False
         for n in range(2):                           # 2e tour : petite correction si on l'a dépassé
             pos = self._walk_to_sprinkler(pos, reach, first=n == 0)
             if pos is None:
-                return
+                break
+        return True
 
     # zone « au milieu » de Natro : de 1/2,14 à 1/1,88 de l'écran
     DRIFT_LO, DRIFT_HI = 1 / 2.14 - 0.5, 1 / 1.88 - 0.5
@@ -1702,7 +1694,6 @@ class Engine(threading.Thread):
                 else:
                     self.nm_walk(3, "left")         # toujours rien : de l'autre côté, alors
         self.log("Hive not found while walking: resetting.")
-        self._respawn_view = None                   # au cas où la caméra serait mal tournée : tour complet
         self.alert("↩️ Walk back missed the hive: the macro reset your character.")
         img = getattr(self, "_arrival", None)
         if img is not None:

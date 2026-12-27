@@ -99,7 +99,7 @@ def haste_sober(area):
     neutre exact (240,240,240) avec le bonhomme qui court en gris moyen, et le nombre de piles
     « x2 »…« x10 » en blanc (243) en bas à droite. Le cadre « E » (238,238,242, pas neutre), le
     bouton « ? » (blanc pur) et l'icône des notes (presque pas de gris) ne passent pas.
-    Renvoie (piles de haste, coconut haste)."""
+    Renvoie (piles de haste, coconut haste) ; piles = None si le nombre est illisible."""
     if np is None or area.shape[0] < 20:
         return 0, False
     r, g, b = area[..., 0], area[..., 1], area[..., 2]
@@ -126,13 +126,11 @@ def haste_sober(area):
         x += 1
     if not icons:
         return 0, False
-    x0 = icons[0]
-    icon = area[:, max(x0 - 4, 0):min(x0 + win + 6, W)]
-    stacks = 1
-    for d in range(9, 0, -1):                   # 9 … 2, puis 1 (= « x10 »), couleur exacte comme Natro
-        if _find(icon, d, icon.shape[1] // 2 - 6, icon.shape[0] // 3) is not None:
-            stacks = 10 if d == 1 else d
-            break
+    # les icônes font 38 px, côte à côte depuis le bord gauche ; la bande commence 4 lignes plus bas
+    from . import buffbar
+    k = (icons[0] + win // 2) // buffbar.SIZE
+    icon = area[:, k * buffbar.SIZE:(k + 1) * buffbar.SIZE]
+    stacks = buffbar.stack_count(np.pad(icon, ((AREA_TOP - buffbar.TOP, 0), (0, 0), (0, 0)), mode="edge"))
     return stacks, len(icons) >= 2
 
 

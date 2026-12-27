@@ -111,6 +111,63 @@ def close_menu(e, tab):
 
 
 ROW = 90                                      # hauteur d'une ligne de l'inventaire
+GRID_BOX = (47, 101)                          # case « Grid View » (Beesmas 2026) : x, y sous le haut de la liste
+
+
+def _list_rows(e, f, top):
+    """Lignes de la vue en liste affichées ? En grille il n'y a que des icônes, sans nom."""
+    return find(e.vision.sub(f, 0, top, 306, f.shape[0] - top), _t("inventory/item"), 6) is not None
+
+
+def grid_box_ticked(e, f, top):
+    """(x, y) de la case « Grid View » si elle est affichée ET cochée, sinon None. Elle est opaque : un
+    carré gris foncé d'environ 18 pixels avec une coche blanche."""
+    import numpy as np
+    x0, y0 = GRID_BOX[0] - 16, top + GRID_BOX[1] - 16
+    a = e.vision.sub(f, x0, y0, 32, 32)[:, :, :3].astype("float32").mean(2)
+    if a.shape != (32, 32):
+        return None
+    ys, xs = np.nonzero(abs(a - 80) <= 6)
+    if len(ys) < 110:
+        return None
+    left, right, up, down = xs.min(), xs.max(), ys.min(), ys.max()
+    if not (11 <= right - left <= 19 and 11 <= down - up <= 19):
+        return None
+    if not 12 <= int((a[up:down + 1, left:right + 1] > 200).sum()) <= 70:
+        return None                                          # pas de coche : déjà en liste
+    return x0 + int(left + right) // 2, y0 + int(up + down) // 2
+
+
+def list_view(e):
+    """Repasse l'inventaire en liste si « Grid View » est coché : Natrux reconnaît les objets à leur
+    nom, et la grille ne montre que des icônes. False si la liste n'apparaît pas."""
+    scrolled = clicked = 0
+    for k in range(60):
+        f, W, H, oy = _geo(e)
+        if f is None:
+            return False
+        top = oy + 150
+        if _list_rows(e, f, top):
+            if clicked:
+                e.log("Inventory: « Grid View » was on. Natrux switched back to the list, where it can read names.")
+            return True
+        box = grid_box_ticked(e, f, top)
+        if box and clicked < 3:
+            e.click_at(*box)
+            e.mouse_move(350, oy + 100)
+            clicked += 1
+            e.wait(0.4)
+        elif not box and k >= 5 and scrolled < 2:            # la case est tout en haut de la liste
+            e.scroll_at(30, top + 50, 100, pause=0)
+            e.mouse_move(350, oy + 100)
+            scrolled += 1
+            e.wait(0.4)
+        else:
+            e.wait(0.1)
+    e.log("[!] Inventory: the list isn't showing. Untick « Grid View » at the top of the inventory: "
+          "Natrux finds items by their name.")
+    e.debug_shot("inventory")
+    return False
 
 
 def scrollbar(e, f, top):
@@ -161,7 +218,7 @@ class _Inventory:
             if f is None:
                 break
             top = oy + 150
-            if find(self.e.vision.sub(f, 0, top, 306, H - top), _t("inventory/item"), 6) is not None:
+            if _list_rows(self.e, f, top):
                 return f, top
             self.e.wait(0.1)
         return None, 0
@@ -283,6 +340,8 @@ def inventory_search(e, item, max_scrolls=70, group=(), word=""):
     Renvoie (x, y) où attraper l'objet, ou None."""
     if not open_menu(e, "itemmenu"):
         e.log("[!] Couldn't open the inventory.")
+        return None
+    if not list_view(e):
         return None
     inv = _Inventory(e, item, word)
     f, _top = inv.view()

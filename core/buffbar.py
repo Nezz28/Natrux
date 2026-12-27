@@ -431,11 +431,54 @@ def to_stats(found):
 
 
 # ---------------------------------------------------------------- Haste, en rapide (marche)
+DIGIT_ROWS = (21, 38)                     # lignes de l'icône où s'écrit le nombre
+DIGIT_X = 22                              # le dernier chiffre est toujours collé à droite
+_digits = None
+
+
+def _digit_refs():
+    """Les dix chiffres tels que Roblox les dessine (ui/buffs/stack_digits.png, pris sur de vraies
+    captures), chacun avec les pixels qui comptent : le blanc et son contour noir."""
+    global _digits
+    if _digits is None:
+        import os
+        a = np.asarray(Image.open(os.path.join(_UI_BUFFS, "stack_digits.png")).convert("RGBA")).astype(np.float32)
+        _digits = [(a[:, d * 16:(d + 1) * 16, 0], a[:, d * 16:(d + 1) * 16, 3] > 128) for d in range(10)]
+    return _digits
+
+
+def stack_count(P):
+    """Nombre de piles « x2 »…« x10 » écrit en bas à droite d'une icône (38 × 38), en environ 1 ms.
+    1 : pas de nombre. None : il y a quelque chose mais on ne sait pas le lire.
+    On cherchait les chiffres de Natro au pixel exact ; depuis mi-décembre 2026 Roblox adoucit les
+    bords autrement, plus aucun ne collait et Haste x7 comptait pour x1 : on compare maintenant des
+    formes, avec de la marge."""
+    a = np.asarray(P)[DIGIT_ROWS[0]:DIGIT_ROWS[1], :, :3].astype(np.float32).min(axis=2)
+    h, w = a.shape
+    if w < SIZE or h < DIGIT_ROWS[1] - DIGIT_ROWS[0]:
+        a = np.pad(a, ((0, max(0, DIGIT_ROWS[1] - DIGIT_ROWS[0] - h)), (0, max(0, SIZE - w))), mode="edge")
+    pad = np.pad(a, 3, mode="edge")
+    best, digit = 99.0, None
+    for d, (ref, mask) in enumerate(_digit_refs()):
+        ys, xs = np.nonzero(mask)
+        want = ref[ys, xs]
+        for dy in (-1, 0, 1):
+            for dx in (-2, -1, 0, 1, 2):
+                got = pad[ys + 3 + dy, xs + 3 + dx + DIGIT_X]
+                s = float(np.abs(got - want).mean())
+                if s < best:
+                    best, digit = s, d
+    if best <= 45 and digit != 1:
+        return digit or 10                                  # le 0 vient de « x10 »
+    # pas de nombre : le fond clair de l'icône, sans contour noir
+    return 1 if (a[1:15, DIGIT_X + 2:] <= 70).sum() < 12 else None
+
+
 def haste(frame, oy=0):
     """Piles de Haste (0 = pas de Haste) pour la vitesse de marche, en quelques ms : retrouve le
     bonhomme qui court même quand le fond gris clair de l'icône s'est vidé (fin du buff), là où
-    movespeed.haste_sober ne voit plus rien. Les piles sont lues avec les chiffres de Natro ;
-    pas de nombre = 1 pile. Renvoie (piles, coconut haste)."""
+    movespeed.haste_sober ne voit plus rien. Renvoie (piles, coconut haste) ; piles = None quand la
+    Haste est là mais que son nombre est illisible (voir stack_count)."""
     if frame is None:
         return 0, False
     R = refs()
@@ -463,11 +506,4 @@ def haste(frame, oy=0):
             found.append(int(k))
     if not found:
         return 0, False
-    from . import movespeed
-    P = f[y:y + SIZE, found[0] * SIZE:(found[0] + 1) * SIZE, :3].astype(np.int16)
-    stacks = 1
-    for d in range(9, 0, -1):                 # 9 … 2, puis 1 (= « x10 »), chiffres de Natro
-        if movespeed._find(P, d, SIZE // 2 - 6, SIZE // 3) is not None:
-            stacks = 10 if d == 1 else d
-            break
-    return stacks, len(found) >= 2
+    return stack_count(f[y:y + SIZE, found[0] * SIZE:(found[0] + 1) * SIZE, :3]), len(found) >= 2
