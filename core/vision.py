@@ -320,14 +320,42 @@ class Vision:
         zone sombre unie : on veut un texte foncé sur une étiquette plus claire, à sa place. Le fond
         de l'étiquette est à moitié transparent, sa clarté dépend donc de ce qu'il y a derrière."""
         area = self.sub(f, f.shape[1] // 2, 0, 60, 100)
-        tpl = template("toppollen")
-        for variation in (20, 50):
-            pos = find(area, tpl, variation)
-            if pos is None or pos[1] < 14 or not 4 <= pos[0] <= 14:
-                continue
-            box = area[pos[1]:pos[1] + tpl.h, pos[0]:pos[0] + tpl.w, :3].mean(axis=2)
-            if float(np.percentile(box, 90) - np.percentile(box, 5)) >= 80:
-                return pos[1]
+        # toppollen2 : depuis mi-décembre 2026, Roblox dessine le mot un pixel plus loin par endroits
+        # (les deux « l », le « n ») et le modèle de Natro ne collait plus : la macro attendait le
+        # chargement du jeu sans fin. Les deux ont le haut du « P » à la même hauteur.
+        for name in ("toppollen", "toppollen2"):
+            tpl = template(name)
+            for variation in (20, 50):
+                pos = find(area, tpl, variation)
+                if pos is None or pos[1] < 14 or not 4 <= pos[0] <= 14:
+                    continue
+                box = area[pos[1]:pos[1] + tpl.h, pos[0]:pos[0] + tpl.w, :3].mean(axis=2)
+                if float(np.percentile(box, 90) - np.percentile(box, 5)) >= 80:
+                    return pos[1]
+        return self._pollen_ocr(f)
+
+    def _pollen_ocr(self, f):
+        """Secours si Roblox change encore le rendu du texte : on lit « Pollen » (au plus toutes les
+        2 s : oy() le redemande à chaque image tant qu'il ne l'a pas trouvé). Le texte foncé seul, en
+        noir sur blanc : avec le fond de l'étiquette (à moitié transparent), Tesseract lit n'importe quoi."""
+        now = time.monotonic()
+        if now - getattr(self, "_pollen_ocr_t", -9.0) < 2:
+            return None
+        self._pollen_ocr_t = now
+        from .report import ocr_available, ocr_words
+        if not ocr_available():
+            return None
+        W = f.shape[1]
+        area = self.sub(f, W // 2 - 10, 0, 80, 100)
+        bw = np.where(area[:, :, :3].mean(axis=2) < 70, 0, 255).astype("uint8")
+        try:
+            words = ocr_words(Image.fromarray(bw), 11)
+        except Exception:  # noqa: BLE001
+            return None
+        for text, x, y, w, h in words:
+            # haut du mot = haut des « l », un pixel au-dessus du « P » (la hauteur que rend le modèle)
+            if "pollen" in text.lower() and 4 <= x <= 30 and y >= 13:
+                return y + 1
         return None
 
     def oy(self, f):

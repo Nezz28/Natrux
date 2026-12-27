@@ -15,6 +15,19 @@
 - Quest bars: an objective in progress (green start, red end) was sometimes read as finished.
 - Test buttons (paths, movement, reset, feeding) start right away when the game runs in the background:
   there is no Roblox window to press F8 in.
+- Natrux waited for Bee Swarm to load forever (« Still not seeing the Honey/Pollen bar »): since mid-December
+  Roblox draws the word « Pollen » one pixel off in places, and Natro's picture of it no longer matched.
+  Natrux now knows both, and reads the word if Roblox changes it again. The height of the top bar, which
+  most readings rely on, is measured again instead of guessed.
+- Faster resets: after each reset Natrux turned the camera all the way around (8 steps, close to 4 s) to
+  find the hive wall. It now remembers the view it respawns with: when it's the same, it turns straight to
+  the right direction. A full turn is still done the first time, after 5 quick ones, and after a missed
+  walk back.
+- Honey Wreath: after it, Natrux goes back to the hive with a reset instead of Natro's walk, which ended
+  stuck behind a hive. The hive was never found and Natrux reset anyway, 20 s later.
+- Claiming a hive: when the chosen hive is taken, Natrux now tries hive 3 first (Natro's paths end in
+  front of it), then 2, 4, 5, 6, and hive 1 last. It used to take the first free one from hive 1, in the
+  corner by the cannon ramp, where the walk back to the hive gets stuck.
 
 - Stray clicks: Natrux took the game's red « ? » button (in front of a yellow hive) and the « Discard »
   button of a sticker for the close button of a bee's window. It opened the tutorial, which hid the hive

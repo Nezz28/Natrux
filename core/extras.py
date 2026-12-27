@@ -150,10 +150,14 @@ LOOT = {"stockings": loot_stockings, "feast": loot_feast, "candles": loot_candle
 
 
 def wreath(e):
-    """nm_Wreath : juste après le retour à pied (avant de chercher sa ruche), toutes les 30 min."""
+    """nm_Wreath : juste après le retour à pied (avant de chercher sa ruche), toutes les 30 min.
+    Renvoie True si on y est allé : l'appelant revient alors à la ruche par un reset. Le retour à
+    pied de Natro (4 arrière, 12 avant-droite, 24 gauche, 6 arrière-gauche) finissait coincé derrière
+    une ruche, la caméra dans le noir : la ruche n'était pas trouvée et on faisait le reset de toute
+    façon, 20 s plus tard (décembre 2026)."""
     st = e.cfg["collects"].setdefault("wreath", {"enabled": False, "last": 0})
     if not st.get("enabled") or time.time() - st.get("last", 0) <= 1800 or not beesmas_active(e.cfg):
-        return
+        return False
     e.set_phase("Collecting: Honey Wreath")
     e.run_script("gtc", "wreath")
     if e.press_e_if_prompt():
@@ -171,9 +175,5 @@ def wreath(e):
         e.nm_walk(6, "forward")
         e.log("Collected: Honey Wreath.")
         e.stats.collects += 1
-    # retour vers la ruche
-    e.nm_walk(4, "back")
-    e.nm_walk(12, "forward", "right")
-    e.nm_walk(24, "left")
-    e.nm_walk(6, "back", "left")
+    return True
 

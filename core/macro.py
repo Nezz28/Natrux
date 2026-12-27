@@ -33,6 +33,7 @@ class CannonFailed(Exception):
 
 
 MIN_HOLD = 0.04            # durée minimale d'appui sur une touche (s)
+CLAIM_ORDER = (3, 2, 4, 5, 6, 1)   # ruches libres essayées dans cet ordre (la 1 : coin de la rampe)
 CAMERA_GAP = 0.15          # s entre deux rotations de caméra (Natro : SetKeyDelay 150 dans ses trajets)
 SEND_RE = re.compile(r"\{([^}]+)\}|([\^!+#]?)([^{}])")
 
@@ -797,12 +798,49 @@ class Engine(threading.Thread):
             return True
         return self.set_hive_camera_direction_natro(rotations)
 
+    @staticmethod
+    def _view_thumb(f):
+        """Vue réduite (sans les barres du haut ni la barre d'objets) pour reconnaître une vue."""
+        if f is None:
+            return None
+        H, W = f.shape[:2]
+        a = f[::max(1, H // 36), ::max(1, W // 64), :3][:36, :64].astype("float32")
+        return a[4:30]
+
+    def _same_view_as_last_reset(self, f):
+        """Après un reset on réapparaît devant sa ruche, la caméra comme la dernière fois : si la vue
+        est la même qu'au dernier tour complet, on connaît déjà le nombre de crans à tourner."""
+        mem = getattr(self, "_respawn_view", None)
+        if not mem or f is None or mem["slot"] != int(self.cfg.get("hive_slot", 0)):
+            return None
+        th = self._view_thumb(f)
+        if th is None or th.shape != mem["thumb"].shape:
+            return None
+        diff = float(abs(th - mem["thumb"]).mean())
+        hc = self.vision.honeycomb(f)
+        ok = diff < 18 and abs(hc - mem["hc"]) <= max(0.03, 0.35 * mem["hc"])
+        self.dlog(f"Respawn view: {'same' if ok else 'different'} as last time (gap {diff:.1f}, "
+                  f"honeycomb {hc:.0%} / {mem['hc']:.0%})")
+        if not ok or mem.get("uses", 0) >= 5:    # un vrai tour complet de temps en temps, par prudence
+            return None
+        mem["uses"] = mem.get("uses", 0) + 1
+        return mem["turn"]
+
     def face_away_from_hives(self):
         """Tour complet par huitièmes : la direction avec le plus de « nid d'abeille » est le mur de
-        ruches. On s'y tourne puis on fait demi-tour."""
+        ruches. On s'y tourne puis on fait demi-tour. Si la vue est la même qu'au dernier reset, on
+        tourne tout de suite du même nombre de crans : le tour complet coûtait près de 4 s par reset."""
+        f0 = self.frame()
+        turn = self._same_view_as_last_reset(f0)
+        if turn is not None:
+            if turn:
+                left = turn > 4                    # le plus court : 6 crans à droite = 2 à gauche
+                self.send_keys(f"{{{self.k('rot_left' if left else 'rot_right')} {8 - turn if left else turn}}}")
+            self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
+            return True
         scores, f = [], None
         for _ in range(8):
-            f = self._frame_after_turn(f)
+            f = self._frame_after_turn(f) if f is not None else (f0 if f0 is not None else self._frame_after_turn(None))
             scores.append(self.vision.honeycomb(f) if f is not None else 0.0)
             self.send_keys(f"{{{self.k('rot_right')}}}")
         # lissé avec les voisins : face au mur de ruches, le jaune est au plus fort ET entouré de
@@ -815,8 +853,12 @@ class Engine(threading.Thread):
             self.log(f"Hive wall not clear enough (best {scores[best]:.0%}), trying Natro's method.")
             return False
         turn = (best + 4) % 8                    # après 8 crans on est revenu au départ
+        if f0 is not None:
+            self._respawn_view = {"slot": int(self.cfg.get("hive_slot", 0)), "thumb": self._view_thumb(f0),
+                                  "hc": scores[0], "turn": turn}
         if turn:
-            self.send_keys(f"{{{self.k('rot_right')} {turn}}}")
+            left = turn > 4
+            self.send_keys(f"{{{self.k('rot_left' if left else 'rot_right')} {8 - turn if left else turn}}}")
         self.send_keys(f"{{{self.k('zoom_out')} 5}}", self.cfg["key_delay"])
         return True
 
@@ -941,8 +983,8 @@ class Engine(threading.Thread):
         return True
 
     def claim_hive(self):
-        """nm_claimHiveSlot : prend la ruche choisie si elle est libre, sinon la première libre,
-        et enregistre son numéro dans les réglages."""
+        """nm_claimHiveSlot : prend la ruche choisie si elle est libre, sinon la première libre
+        dans l'ordre CLAIM_ORDER (la 3 d'abord, la 1 en dernier), et enregistre son numéro dans les réglages."""
         if not self.vision.available():
             self.warn_once("claim", "Claiming a hive needs screen detection.")
             return False
@@ -956,13 +998,22 @@ class Engine(threading.Thread):
             self.wait(0.5)
             if self.claim_prompt():
                 return self._take(preferred)
-            # 2) on longe les ruches 1 → 6 et on prend la première libre
+            # 2) sinon la première libre, en partant de la 3 : les trajets de Natro finissent devant
+            # elle. La 1 en dernier : elle est dans le coin de la rampe, où l'on reste coincé.
             self.raw_reset()
             self.send_keys(f"{{{self.k('zoom_out')} 8}}")
-            self.walk_slot_move(1)
-            for slot in range(1, 7):
-                if slot > 1:
-                    self.nm_walk(9.2, "left")
+            self.walk_slot_move(3)
+            at = 3
+            for slot in CLAIM_ORDER:
+                if slot == 1:                      # loin à droite : on y va depuis le départ
+                    self.raw_reset()
+                    self.send_keys(f"{{{self.k('zoom_out')} 8}}")
+                    self.walk_slot_move(1)
+                elif slot != at:                   # 9,2 tuiles d'une ruche à l'autre, vers la gauche
+                    self.nm_walk(9.2 * abs(slot - at), "left" if slot > at else "right")
+                at = slot
+                if slot == preferred:              # déjà essayée en 1)
+                    continue
                 self.wait(0.5)
                 if self.claim_prompt():
                     return self._take(slot)
@@ -1417,8 +1468,11 @@ class Engine(threading.Thread):
             self.set_phase("Returning to hive")
             self.wh_status("Traveling: Hive")
             if self.run_script("wf", natro.path_id(field)):
-                extras.wreath(self)                 # Beesmas : Honey Wreath, près des ruches
-                found = self.find_hive_slot()
+                if extras.wreath(self):             # Beesmas : Honey Wreath, près des ruches
+                    self.reset_character(convert=True, force=True)   # on réapparaît à sa ruche
+                    found = True
+                else:
+                    found = self.find_hive_slot()
                 path = self.record_stop()          # le dernier retour est toujours gardé
                 if not found and path:
                     self.log("(the walk back is recorded: settings/debug_walkback.gif)")
@@ -1647,6 +1701,7 @@ class Engine(threading.Thread):
                 else:
                     self.nm_walk(3, "left")         # toujours rien : de l'autre côté, alors
         self.log("Hive not found while walking: resetting.")
+        self._respawn_view = None                   # au cas où la caméra serait mal tournée : tour complet
         self.alert("↩️ Walk back missed the hive: the macro reset your character.")
         img = getattr(self, "_arrival", None)
         if img is not None:
