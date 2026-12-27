@@ -62,7 +62,6 @@ class Engine(threading.Thread):
         self.cycles = 0
         self.phase = ""
         self._cat, self._cat_t, self.spent = "other", 0.0, {}    # où passe le temps (voir cycle_summary)
-        self._at_spawn = None                 # heure où on a réapparu à sa ruche, sans avoir bougé depuis
         self._hive_known = False              # on a une ruche : un reset y ramène forcément
         self.stopped_by_user = False
         self.gather_check = None
@@ -470,8 +469,8 @@ class Engine(threading.Thread):
                         pass
 
     # --------------------------------------------------------------- enregistrement de débogage
-    def record_start(self, name, seconds=90):
-        """Enregistre l'écran du jeu (2 images/s, en petit) dans settings/debug_<name>.gif, pour
+    def record_start(self, name, seconds=90, every=0.5):
+        """Enregistre l'écran du jeu (2 images/s par défaut, en petit) dans settings/debug_<name>.gif, pour
         voir après coup où un trajet ou un motif est parti de travers."""
         self.record_stop()
         stop = threading.Event()
@@ -486,9 +485,9 @@ class Engine(threading.Thread):
                         frames.append(img.convert("RGB").resize((480, 270)))
                 except Exception:  # noqa: BLE001
                     pass
-                stop.wait(0.5)
+                stop.wait(every)
         th = threading.Thread(target=worker, daemon=True)
-        self._rec = (name, stop, frames, th)
+        self._rec = (name, stop, frames, th, every)
         th.start()
 
     def record_stop(self, keep=True):
@@ -496,7 +495,7 @@ class Engine(threading.Thread):
         self._rec = None
         if not rec:
             return None
-        name, stop, frames, th = rec
+        name, stop, frames, th, every = rec
         stop.set()
         th.join(1)
         if not keep or not frames:
@@ -504,7 +503,8 @@ class Engine(threading.Thread):
         path = C.os.path.join(C.SETTINGS_DIR, f"debug_{name}.gif")
         try:
             frames = list(frames)
-            frames[0].save(path, save_all=True, append_images=frames[1:], duration=500, loop=0,
+            frames[0].save(path, save_all=True, append_images=frames[1:],
+                           duration=int(every * 1000), loop=0,
                            optimize=False)
         except Exception as exc:  # noqa: BLE001
             self.log(f"[!] Could not save settings/debug_{name}.gif: {type(exc).__name__}: {exc}")
@@ -687,7 +687,7 @@ class Engine(threading.Thread):
             ctx.only_keys = patterns.game_keys(self.cfg)
         t0 = self.clock
         if kind != "pattern":
-            self.hive_confirmed, self._at_spawn = False, None
+            self.hive_confirmed = False
             self.dlog(f"Path {kind}-{name}: start (speed {float(self.cfg['move_speed']):g})")
         prev_path, self._in_path = getattr(self, "_in_path", None), (None if kind == "pattern" else name)
         try:
@@ -717,7 +717,7 @@ class Engine(threading.Thread):
         data = C.load_path(name)
         if not data:
             return False
-        self.hive_confirmed, self._at_spawn = False, None
+        self.hive_confirmed = False
         start = self.clock
         pressed = set()
         try:
@@ -779,6 +779,8 @@ class Engine(threading.Thread):
                     f = self.frame()
                     if f is not None and self.vision.cannon(f):
                         self.record_stop(keep=False)
+                        if getattr(self, "_film_flight", None):     # collecte : on filme le vol
+                            self.record_start(self._film_flight, 30, 0.25)
                         return
                     self.nm_walk(1.5, "left")
             self.log(f"Cannon not found (attempt {attempt + 1}), resetting again.")
@@ -896,7 +898,7 @@ class Engine(threading.Thread):
         """Échap + R + Entrée, sans réorienter la caméra (comme nm_claimHiveSlot)."""
         self.set_shift_lock(False)
         self.kb.release_all()
-        self._at_spawn = None
+        self.hive_confirmed = False
         self.press_reset()
 
     def press_reset(self):
@@ -951,8 +953,9 @@ class Engine(threading.Thread):
         self.raw_reset()
         f = self.frame()
         if f is None or self.vision.at_hive(f):
-            self._at_spawn = self.clock if f is not None else None   # le prochain reset n'a plus qu'à s'orienter
             self._hive_known = True
+            # on vient de réapparaître devant : orienté tout de suite, le premier trajet part sans reset
+            self.hive_confirmed = f is not None and self.face_hive()
             return True
         self._hive_known = not self.detect_spawn()
         return self._hive_known
@@ -964,6 +967,9 @@ class Engine(threading.Thread):
         self.cfg["hive_slot"] = slot
         self.save_cfg()
         self._hive_known = True
+        # comme Natro (HiveConfirmed := 1) : on est devant, face aux ruches, inutile de faire un reset.
+        # Bouton « Claim Hive » encore là : le E n'a pas compté, le reset habituel remettra d'aplomb.
+        self.hive_confirmed = not self.claim_prompt()
         self.log(f"Claimed hive slot {slot}" + (f" (was {old} in the settings)." if old != slot else "."))
         return True
 
@@ -1051,13 +1057,8 @@ class Engine(threading.Thread):
             return
         self.spend("resets")
         for attempt in range(3):
-            # réapparu à l'instant (vérification de la ruche au démarrage) : pas besoin d'un 2e reset.
-            # Au-delà de 3 s, la caméra a pu bouger (inventaire ouvert pour les planters…) : vrai reset.
-            fresh = self._at_spawn is not None and not force and self.clock - self._at_spawn < 3
-            self._at_spawn = None
-            if not fresh:
-                self.log("Resetting character.")
-                self.press_reset()
+            self.log("Resetting character.")
+            self.press_reset()
             if not self.vision.available():
                 rot = int(self.cfg.get("blind_reset_rotation", 0))
                 if rot:
@@ -1820,15 +1821,29 @@ class Engine(threading.Thread):
                 self.warn_once("cannon_" + cid, f"{name} needs the “Cannon” move method.")
                 continue
             collected, left = False, None
-            for attempt in range(2):
+            for attempt in range(2):                # 2e trajet seulement si on n'est pas arrivé devant
                 self.reset_character(convert=True)
                 self.set_phase(f"Collecting: {name}" + (" (attempt 2)" if attempt else ""))
-                self.run_script("gtc", cid)
+                self._film_flight = f"collect_{cid}"
+                try:
+                    self.run_script("gtc", cid)
+                finally:
+                    self._film_flight = None
                 if cid == "gluedis":
                     self.wait(0.5)
                     self.nm_walk(6, "forward")
                     self.wait(0.5)
-                if self.press_e_if_prompt():
+                ok = self.press_e_if_prompt()
+                if not ok:
+                    # pas de bouton E : pas encore prêt ? on lit le temps restant affiché par le jeu
+                    left = self.read_cooldown_left()
+                    if not left and cid in extras.RECOVER and self.vision.available():
+                        self.dlog(f"{name}: landed beside it, looking for the circle")
+                        ok = extras.RECOVER[cid](self)
+                        left = None if ok else self.read_cooldown_left()
+                there = bool(left) or self.cooldown_shown()
+                self.record_stop(keep=not ok and not there)     # raté : settings/debug_collect_<id>.gif
+                if ok:
                     self.log(f"Collected: {name}.")
                     self.stats.collects += 1
                     collected = True
@@ -1849,9 +1864,7 @@ class Engine(threading.Thread):
                         self.set_phase(f"Looting: {name}")
                         extras.LOOT[cid](self)
                     break
-                # pas de bouton E : pas encore prêt ? on lit le temps restant affiché par le jeu
-                left = self.read_cooldown_left()
-                if left:
+                if there:                           # pas encore prêt : inutile d'y retourner
                     break
             now = time.time()
             if collected:
@@ -1862,7 +1875,8 @@ class Engine(threading.Thread):
                 self.log(f"{name} not ready yet: back in {report.duration(left + 30)} (timer set).")
             else:
                 st["last"] = now + 15 * 60 - cooldown
-                self.log(f"{name}: not collected and no time left shown; trying again in 15 min.")
+                self.log(f"{name}: " + ("not ready yet, but the time left couldn't be read" if there else
+                                       "not collected and no time left shown") + "; trying again in 15 min.")
                 self.debug_shot(f"collect_{cid}")
             self.cfg["collects"][cid] = st
             self.save_cfg()
@@ -1884,7 +1898,21 @@ class Engine(threading.Thread):
             c["last"] = time.time()
             self.save_cfg()
 
+    def cooldown_shown(self):
+        f = self.frame()
+        return f is not None and self.vision.cooldown_banner(f)
+
     def read_cooldown_left(self):
+        """Temps restant avant de pouvoir utiliser l'objet. Si le bandeau rouge est affiché mais mal
+        lu, on relit deux fois : le compte à rebours change chaque seconde."""
+        for again in range(3):
+            left = self._read_cooldown()
+            if left or not self.cooldown_shown():
+                return left
+            self.wait(0.6)
+        return None
+
+    def _read_cooldown(self):
         """Temps restant affiché près d'un objet pas encore prêt (panneau au-dessus, message),
         lu à l'écran (OCR). None si rien de lisible."""
         if not (self.vision.available() and report.ocr_available()):
@@ -1897,7 +1925,13 @@ class Engine(threading.Thread):
             if reg:
                 img = img.crop(tuple(reg))
             W, H = img.size
-            txt = report.ocr_text(img.crop((int(W * 0.15), int(H * 0.08), int(W * 0.85), int(H * 0.8))))
+            # d'abord le bandeau rouge « Use the Wealth Clock (58:27) » tout seul : la grande zone
+            # commence au milieu de ses lettres et ne le lisait jamais en 1080p
+            f = self.frame()
+            top = self.vision.oy(f) if f is not None else 0
+            txt = report.ocr_text(img.crop((W // 2 - 300, top + 34, W // 2 + 300, top + 104)), 6)
+            if not report.parse_duration(txt):
+                txt = report.ocr_text(img.crop((int(W * 0.15), int(H * 0.08), int(W * 0.85), int(H * 0.8))))
         except Exception:  # noqa: BLE001
             return None
         left = report.parse_duration(txt)

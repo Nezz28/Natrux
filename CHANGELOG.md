@@ -34,6 +34,13 @@
   give up beyond 5 or 6 tiles and never came back.
 - Inventory: with the new « Grid View » ticked, Natrux found no planter at all, because the grid only shows
   icons and Natrux reads names. It now unticks it by itself before looking for an item.
+- No more useless reset at the start: after claiming a hive, or when Natrux has just checked yours, it already
+  stands in front of it and leaves right away, like Natro.
+- Beesmas Feast: Natro's flight lands too far under Sober, in the ditch next to the table. When there's no « E »,
+  Natrux now walks back, jumps on the ledge and looks for the red circle. If a collection is still missed, its
+  flight is saved in settings/debug_collect_<name>.gif.
+- Time left before a collection (« Use the Wealth Clock (58:27) ») is read again in 1080p: Natrux goes there once,
+  notes the time and only comes back when it's ready. It used to make a second trip, then return every 15 minutes.
 - Honey Wreath: after it, Natrux goes back to the hive with a reset instead of Natro's walk, which ended
   stuck behind a hive. The hive was never found and Natrux reset anyway, 20 s later.
 - Claiming a hive: when the chosen hive is taken, Natrux now tries hive 3 first (Natro's paths end in

@@ -487,6 +487,12 @@ class Vision:
         W = f.shape[1]
         return find(self.sub(f, W // 2 - 200, self.oy(f) + 36, 400, 120), template("e_button"), 2) is not None
 
+    def cooldown_banner(self, f):
+        """Bandeau rouge « Use the … (58:27) » : on est au bon endroit, mais ce n'est pas encore prêt."""
+        a = self.sub(f, f.shape[1] // 2 - 60, self.oy(f) + 42, 120, 8)[..., :3].astype(int)
+        red = (a[..., 0] > 140) & (a[..., 1] < 85) & (a[..., 2] < 85)
+        return bool(red.size) and red.mean() > 0.8
+
     def e_button_high(self, f):
         """nm_imgSearch("e_button.png", 30, "high")"""
         H, W = f.shape[:2]

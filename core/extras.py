@@ -95,6 +95,36 @@ def loot_feast(e):
     e.nm_walk(5, "back")
 
 
+def recover_feast(e):
+    """Vol de Natro trop long sous Sober (décembre 2026) : on atterrit dans le couloir en contrebas,
+    environ 4,4 tuiles à droite du cercle rouge et 5,8 tuiles trop loin (mesuré sur la capture).
+    On recule dans le couloir, on saute sur le rebord de gauche, puis on cherche le cercle.
+    Renvoie True si le E a été pressé."""
+    e.nm_walk(5.8, "back")
+    e.nm_walk(3, "left")                           # collé au rebord, sinon le saut retombe avant
+    e.kb.down(e.key("jump"))
+    try:
+        e.nm_walk(2, "left")
+    finally:
+        e.kb.up(e.key("jump"))
+    e.wait(0.4)                                    # le temps de retomber sur le rebord
+    for side, steps, then in (("left", 5, "back"), ("right", 5, "forward"), ("left", 5, None)):
+        for _ in range(steps):
+            e.wait(0.15)                           # le temps que le bouton s'affiche
+            if e.press_e_if_prompt():
+                return True
+            f = e.frame()
+            if f is not None and e.vision.cooldown_banner(f):
+                return False                       # sur le cercle, mais pas encore prêt
+            e.nm_walk(0.75, side)
+        if then:
+            e.nm_walk(1.5 if then == "back" else 3, then)
+    return False
+
+
+RECOVER = {"feast": recover_feast}
+
+
 def loot_candles(e):
     e.nm_walk(4, "forward")
     e.nm_walk(6, "right")
