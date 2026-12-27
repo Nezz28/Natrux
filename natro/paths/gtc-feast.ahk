@@ -31,6 +31,11 @@ else
 	send "{" LeftKey " down}"
 	HyperSleep(100)	
 	send "{space}{" FwdKey " up}{" LeftKey " up}"
+	; Natrux : on se pose au ras du rebord, tantôt dans le couloir, tantôt dessus (puis on tombait
+	; derrière la table) : on recule d'abord devant le rebord, Natro s'y recale ensuite contre les murs.
+	; On attend d'avoir touché le sol (chute d'environ 0,5 s) : reculer en l'air n'a presque aucun effet.
+	HyperSleep(1000)
+	nm_Walk(5, BackKey)
 	nm_Walk(10, LeftKey)
 	nm_Walk(6, FwdKey)	
 	nm_Walk(2.2, RightKey)
