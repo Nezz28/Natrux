@@ -45,7 +45,10 @@ def _natro_image(name):
 class Template:
     def __init__(self, name, im=None):
         if im is None and name.startswith("natro/"):
-            im = _natro_image(name[len("natro/"):])
+            # une capture Sober locale (même chemin sous natro/images/) prime
+            # sur le bitmap Windows du zip quand elle existe
+            loose = os.path.join(IMG_DIR, name[len("natro/"):] + ".png")
+            im = Image.open(loose).convert("RGBA") if os.path.exists(loose) else _natro_image(name[len("natro/"):])
         if im is None:
             im = Image.open(os.path.join(IMG_DIR, name + ".png"))
         im = im.convert("RGBA")
