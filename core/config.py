@@ -57,6 +57,8 @@ def _defaults():
         "custom_collects": [],
         "collect_last": {},
         "hotbar": [{"slot": n, "enabled": False, "interval_s": 60} for n in range(2, 8)],
+        "whirligig_slot": 0,   # touche hotbar du Whirligig (0 = aucun, comme WhirligigKey "None")
+        "whirligig_min_bag": 0,   # Natrux optionnel : sac min (%) pour brûler un Whirligig (0 = Natro)
         # --- comme les réglages de Natro ---
         "hive_slot": 6,
         "hive_bees": 50,
