@@ -472,38 +472,3 @@ def stack_count(P):
         return digit or 10                                  # le 0 vient de « x10 »
     # pas de nombre : le fond clair de l'icône, sans contour noir
     return 1 if (a[1:15, DIGIT_X + 2:] <= 70).sum() < 12 else None
-
-
-def haste(frame, oy=0):
-    """Piles de Haste (0 = pas de Haste) pour la vitesse de marche, en quelques ms : retrouve le
-    bonhomme qui court même quand le fond gris clair de l'icône s'est vidé (fin du buff), là où
-    movespeed.haste_sober ne voit plus rien. Renvoie (piles, coconut haste) ; piles = None quand la
-    Haste est là mais que son nombre est illisible (voir stack_count)."""
-    if frame is None:
-        return 0, False
-    R = refs()
-    if "haste" not in R or "melody" not in R:
-        return 0, False
-    f = np.asarray(frame)
-    y = int(oy) + TOP
-    if y < 0 or y + SIZE > f.shape[0]:
-        return 0, False
-    band = f[y:y + SIZE - TEXT_ROWS, :min(f.shape[1], MAX_ICONS * SIZE), :3].astype(np.int16)
-    # tri rapide : le bonhomme est gris (un peu teinté parfois, ex. rosé), de 90 à 180
-    mx = band.max(axis=2)
-    mn = band.min(axis=2)
-    grey = (mx - mn <= 24) & (mn >= 90) & (mx <= 185)
-    per_slot = grey.sum(axis=0)
-    n = band.shape[1] // SIZE
-    counts = per_slot[:n * SIZE].reshape(n, SIZE).sum(axis=1)
-    found = []
-    for k in np.nonzero(counts >= 40)[0]:
-        P = f[y:y + SIZE, k * SIZE:(k + 1) * SIZE, :3].astype(np.float32)
-        gp = _grad(P)
-        sh = _score(P, R["haste"]) - EDGE_WEIGHT * _edges(gp, R["haste"])
-        sm = _score(P, R["melody"]) - EDGE_WEIGHT * _edges(gp, R["melody"])
-        if sh <= ACCEPT and sh < sm:
-            found.append(int(k))
-    if not found:
-        return 0, False
-    return stack_count(f[y:y + SIZE, found[0] * SIZE:(found[0] + 1) * SIZE, :3]), len(found) >= 2

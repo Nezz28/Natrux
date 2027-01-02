@@ -15,6 +15,7 @@ import threading
 import time
 
 from . import config as C
+from .distro import family, install_hint
 from .pwcapture import PipeWireCapture
 
 LABEL = "gamescope (background)"
@@ -61,7 +62,12 @@ def check():
     """Ce qui manque pour le mode arrière-plan (liste vide = tout est prêt)."""
     missing = []
     if not shutil.which("gamescope"):
-        missing.append("gamescope (sudo dnf install gamescope)")
+        missing.append(f"gamescope ({install_hint('gamescope')}; Debian 13 and Ubuntu 24.04 don't have it)"
+                       if family() == "apt" else f"gamescope ({install_hint('gamescope')})")
+    else:
+        r = _run(["gamescope", "--help"])           # Debian 12 : trop ancien, pas d'écran invisible
+        if r is not None and "--backend" not in (r.stdout or "") + (r.stderr or ""):
+            missing.append("a newer gamescope (yours has no --backend option)")
     r = _run(["flatpak", "info", SOBER]) if shutil.which("flatpak") else None
     if r is None or r.returncode != 0:
         missing.append("Sober (flatpak)")
@@ -69,7 +75,7 @@ def check():
         import Xlib.display  # noqa: F401
         from Xlib.ext import xtest  # noqa: F401
     except ImportError:
-        missing.append("python3-xlib (sudo dnf install python3-xlib)")
+        missing.append(f"python3-xlib ({install_hint('python3-xlib')})")
     from . import pwcapture
     ok, why = pwcapture.deps()
     if not ok:

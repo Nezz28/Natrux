@@ -230,8 +230,8 @@ def _ui_icon(name, size):
 
 def fmt_number(n):
     """FormatNumber de StatMonitor : 54.22T, 742.2B…"""
-    if n is None:
-        return "0"
+    if n is None:                  # compteur jamais lu : « 0 » faisait croire à une heure sans miel
+        return "N/A"
     n = float(n)
     for div, suf in ((1e15, "Q"), (1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
         if abs(n) >= div:
@@ -485,14 +485,13 @@ def render(stats, a=None, b=None, version="", honey_source="", planters=None):
     # --- dernière heure
     sx, sy, sw, _ = STAT["lasthour"]
     text(d, "LAST HOUR", sx, sy + 4, 64, align="c", width=sw)
-    h_a, h_b = stats.honey_at(a), stats.honey_at(b)
-    earned = (h_b - h_a) if h_a is not None and h_b is not None else 0
+    earned = stats.earned_between(a, b)
     sess = max(b - stats.start, 1)
-    gained = stats.gained or 0
-    avg = gained / sess * 3600 if sess >= 300 else earned
+    gained = stats.gained
+    avg = gained / sess * 3600 if gained is not None and sess >= 300 else earned
     text(d, "Honey Earned", sx, sy + 96, 60, 0xcfffffff, align="r", width=sw // 2 - 40)
     w = text(d, fmt_number(earned), sx + sw // 2 + 40, sy + 96, 60)
-    if avg:
+    if avg and earned is not None:
         x = sx + sw // 2 + 40 + w + 10
         up = earned >= avg
         tri = [(x + 45, sy + 119), (x + 20, sy + 161), (x + 70, sy + 161)] if up else \
@@ -500,7 +499,7 @@ def render(stats, a=None, b=None, version="", honey_source="", planters=None):
         d.polygon([(px * S, py * S) for px, py in tri], fill=rgba(0xff00ff00 if up else 0xffff0000))
     text(d, "Hourly Average", sx, sy + 180, 60, 0xcfffffff, align="r", width=sw // 2 - 40)
     w = text(d, fmt_number(avg), sx + sw // 2 + 40, sy + 180, 60)
-    if avg:
+    if avg and earned is not None:
         ch = (earned - avg) / avg * 100
         text(d, f"({ch:+.0f}%)", sx + sw // 2 + 40 + w + 20, sy + 180, 60,
              0xffff0000 if ch < 0 else 0xff888888 if round(ch) == 0 else 0xff00ff00)
@@ -509,7 +508,7 @@ def render(stats, a=None, b=None, version="", honey_source="", planters=None):
     # --- session
     sx, sy, sw, _ = STAT["session"]
     text(d, "SESSION", sx, sy + 4, 64, align="c", width=sw)
-    for i, (k, v) in enumerate((("Current Honey", fmt_number(stats.honey[-1][1] if stats.honey else 0)),
+    for i, (k, v) in enumerate((("Current Honey", fmt_number(stats.honey[-1][1] if stats.honey else None)),
                                 ("Session Honey", fmt_number(gained)), ("Session Time", hms(sess)))):
         text(d, k, sx, sy + 96 + 84 * i, 60, 0xcfffffff, align="r", width=sw // 2 - 40)
         text(d, v, sx + sw // 2 + 40, sy + 96 + 84 * i, 60)

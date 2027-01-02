@@ -17,6 +17,7 @@ main (« phantom planter » de Natro), on l'oublie.
 """
 import json
 import os
+import re
 import time
 
 from . import config as C
@@ -52,6 +53,9 @@ INTERVALS = ["30 mins", "1 hour", "2 hours", "3 hours", "4 hours", "5 hours", "6
 _HOURS = {"30 mins": 0.5, "1 hour": 1, "2 hours": 2, "3 hours": 3, "4 hours": 4, "5 hours": 5,
           "6 hours": 6}
 MAX_CYCLES = 9
+MAX_MISSES = 4                # cherché 4 fois de suite sans le voir : il n'est plus là
+# texte du bouton E des personnages, boutiques et machines près des champs
+NOT_PLANTER = re.compile(r"talk|speak|shop|bear|egg|\bbuy|purchase|cannon|make honey|view hive|donat")
 RETRY_S = 30 * 60          # planteur absent, 3 planteurs déjà posés… : on réessaie plus tard
 
 _grow = None
@@ -168,6 +172,7 @@ class Planters:
     def __init__(self, e):
         self.e = e
         self.retry = [0.0, 0.0, 0.0]
+        self._not_planter, self._e_text = [], None    # boutons E déjà écartés pendant la recherche
         self.missing = {}                     # planteur introuvable → heure du prochain essai
         self.plus = PlantersPlus(self)
 
@@ -411,8 +416,26 @@ class Planters:
 
     # ------------------------------------------------------------ récolter
     def _e_visible(self):
+        """Un bouton E qui peut être celui du planteur. Celui d'un personnage ou d'une boutique est ignoré :
+        en cherchant un planteur disparu, on parlait à Bee Bear et on ouvrait la boutique d'œufs."""
         f = self.e.frame()
-        return f is not None and self.e.vision.e_prompt(f)
+        if f is None or not self.e.vision.e_prompt(f):
+            return False
+        label = self.e.vision.e_label(f)
+        for old in self._not_planter:                       # déjà lu : on ne le relit pas à chaque pas
+            if (label is not None and label.shape == old.shape
+                    and (label & old).sum() > 0.8 * max((label | old).sum(), 1)):
+                return False
+        text = self.e.vision.e_text(f)
+        if text != self._e_text:
+            self._e_text = text
+            self.e.dlog(f"Planters: E button seen, it says “{text}”")
+        if re.search(r"planter|harvest", text) or not NOT_PLANTER.search(text):
+            return True
+        if label is not None:
+            self._not_planter.append(label)
+        self.e.log(f"Planters: that E button isn't a planter (“{text}”), still looking.")
+        return False
 
     def search_for_e(self):
         """nm_searchForE : spirale en avançant et en tournant la caméra, jusqu'à voir le E."""
@@ -484,6 +507,7 @@ class Planters:
         e.log(f"Planters: harvesting the {label}.")
         e.run_script("gtp", natro.path_id(field))
         found = False
+        self._not_planter, self._e_text = [], None
         for _ in range(5):
             if self._e_visible():
                 found = True
@@ -492,23 +516,38 @@ class Planters:
         if not found:
             e.set_phase(f"Planters: looking for the {label}")
             found = self.search_for_e()
+        pressed = False
+        if found:
+            for _ in range(3):                              # E appuyé : le bouton doit disparaître
+                e.tap("interact", 0.1)
+                pressed = self._e_gone(1.5)
+                e.wait(0.5)
+                if e.leave_talk():                          # c'était un personnage ou une boutique
+                    e.log("Planters: that was not the planter.")
+                    found = False
+                    break
+                pressed = pressed or self._e_gone(3)
+                if pressed:
+                    break
         if not found:
             # ramassé à la main ? (« phantom planter » de Natro) : il est revenu dans l'inventaire
             if self._in_inventory(pid):
                 e.log(f"Planters: the {label} is already back in your inventory: forgetting it.")
                 self.state[i] = None
                 self._save()
+            elif st.get("misses", 0) + 1 >= MAX_MISSES:
+                e.log(f"[!] Planters: couldn't find the {label} {MAX_MISSES} times in a row: it must be gone, "
+                      "forgetting it.")
+                e.debug_shot("planter_harvest")
+                self.state[i] = None
+                self._save()
             else:
+                st["misses"] = st.get("misses", 0) + 1
+                self._save()
                 e.log(f"[!] Planters: couldn't find the {label}; trying again in 30 min.")
                 e.debug_shot("planter_harvest")
                 self._later(i, RETRY_S)
             return False
-        pressed = False
-        for _ in range(3):                                  # E appuyé : le bouton doit disparaître
-            e.tap("interact", 0.1)
-            pressed = self._e_gone(5)
-            if pressed:
-                break
         if not pressed and not self._in_inventory(pid):
             e.log(f"[!] Planters: pressing E on the {label} did nothing; trying again in 10 min.")
             e.debug_shot("planter_harvest")
@@ -587,7 +626,7 @@ def harvest_now(cfg, i):
     st = (cfg.get("planters_state") or [None] * 3)
     if i < len(st) and st[i]:
         # demandé par le joueur : même pas encore plein, et sans attendre le prochain essai
-        st[i].update(ready_at=0, full=False, now=True)
+        st[i].update(ready_at=0, full=False, now=True, misses=0)
 
 
 def forget(cfg, i):

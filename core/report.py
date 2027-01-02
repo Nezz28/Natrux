@@ -110,6 +110,39 @@ def parse_duration(text):
     return None
 
 
+def _wide_digits(line, commas, x0):
+    """Même lecture pour la police plus large (8 px par chiffre) arrivée avec Beesmas 2026."""
+    from .honey_digits import DIGITS_WIDE
+    if line.shape[0] != 9:
+        return None
+    tpl = []
+    for d, shapes in DIGITS_WIDE.items():
+        a, b = (np.array([int(ch, 16) for ch in s], dtype=float).reshape(9, 8) for s in shapes)
+        for t in (a, b, np.pad(a, ((0, 0), (1, 0)))[:, :8]):
+            t = t - t.mean()
+            tpl.append((d, t / np.linalg.norm(t)))
+    xs = [commas[0] - 8 * k for k in (3, 2, 1) if commas[0] - 8 * k >= x0 - 2]
+    for cx in commas:
+        xs += [cx + 3 + 8 * k for k in range(3)]
+    out = ""
+    for x in xs:
+        if x < 0 or x + 8 > line.shape[1]:
+            return None
+        c = line[:, x:x + 8].astype(float)
+        c = c - c.mean()
+        n = np.linalg.norm(c)
+        if n == 0:
+            return None
+        best = {}
+        for d, t in tpl:
+            best[d] = max(best.get(d, -1.0), float((c * t).sum() / n))
+        (s1, d1), (s2, _d2) = sorted(((v, d) for d, v in best.items()), reverse=True)[:2]
+        if s1 < 0.85 or s1 - s2 < 0.08:
+            return None
+        out += d1
+    return int(out) if out else None
+
+
 def _honey_digits(yellow):
     """Lit le compteur sans tesseract : on repère les virgules (petites taches en bas de la ligne),
     les chiffres sont à pas fixe autour d'elles, et chacun est comparé aux chiffres appris
@@ -141,6 +174,10 @@ def _honey_digits(yellow):
     commas = [c[0] for c in main if c[2] >= top + (bot - top) * 0.6 and c[1] - c[0] <= 3]
     if not commas:
         return None
+    if len(commas) < 2 or commas[1] - commas[0] == 27:
+        v = _wide_digits(yellow[top:bot], commas, main[0][0])
+        if v is not None or len(commas) >= 2:
+            return v
     p = (commas[1] - commas[0] - 4) / 3 if len(commas) >= 2 else 7.0     # pas entre deux chiffres
     if not 5 <= p <= 12:
         return None
@@ -197,6 +234,13 @@ def read_honey(img):
 
 
 # ---------------------------------------------------------------- statistiques
+def earned(values):
+    """Miel gagné sur une suite de lectures : la somme des hausses. Un achat fait baisser le compteur ;
+    « dernier moins premier » donnait alors 0 miel par heure jusqu'à la fin de la session."""
+    values = list(values)
+    return sum(max(b - a, 0) for a, b in zip(values, values[1:]))
+
+
 class Stats:
     def __init__(self):
         self.start = time.time()
@@ -220,8 +264,12 @@ class Stats:
     def add_honey(self, value):
         if value is None:
             return
-        if self.honey and value < self.honey[-1][1] * 0.5:     # lecture aberrante
-            return
+        if self.honey and value < self.honey[-1][1] * 0.5:
+            # moitié moins d'un coup : lecture aberrante, sauf si la suivante le confirme (gros achat)
+            low, self._honey_low = getattr(self, "_honey_low", None), value
+            if low is None or not low * 0.9 <= value <= low * 1.5:
+                return
+        self._honey_low = None
         self.honey.append((time.time(), value))
 
     def add_bag(self, pct):
@@ -246,16 +294,15 @@ class Stats:
                 out[kind] += hi - lo
         return out
 
-    def honey_at(self, t):
-        """Dernière lecture du compteur avant t (ou la première après)."""
-        before = [v for tt, v in self.honey if tt <= t]
-        if before:
-            return before[-1]
-        return self.honey[0][1] if self.honey else None
+    def earned_between(self, a, b):
+        """Miel gagné entre deux moments, None sans deux lectures."""
+        before = [v for t, v in self.honey if t <= a][-1:]
+        pts = before + [v for t, v in self.honey if a < t <= b]
+        return earned(pts) if len(pts) >= 2 else None
 
     @property
     def gained(self):
-        return self.honey[-1][1] - self.honey[0][1] if len(self.honey) >= 2 else None
+        return earned(v for _t, v in self.honey) if len(self.honey) >= 2 else None
 
     def per_hour(self):
         """Miel gagné pendant chaque heure de la session : [(n° d'heure, gain)]."""
@@ -268,9 +315,8 @@ class Stats:
             a, b = t0 + h * 3600, t0 + (h + 1) * 3600
             pts = [v for t, v in self.honey if a <= t < b]
             before = [v for t, v in self.honey if t < a]
-            first = before[-1] if before else (pts[0] if pts else None)
-            if pts and first is not None:
-                out.append((h + 1, max(pts[-1] - first, 0)))
+            if pts:
+                out.append((h + 1, earned(before[-1:] + pts)))
         return out
 
     def fields_text(self):

@@ -113,3 +113,29 @@ DIGITS = {
         [0.077, 0.144, 0.162, 0.067, -0.139, -0.193],
     ],
 }
+
+# Police plus large, vue en jeu depuis la mise à jour Beesmas de décembre 2026 : 27 px entre deux virgules au
+# lieu de 25, un chiffre tous les 8 px. Chaque chiffre : 9 lignes × 8 colonnes, clarté 0 à f, posé au
+# pixel juste puis décalé d'un demi-pixel (le jeu fait les deux ; un pixel de plus se déduit du premier).
+DIGITS_WIDE = {
+    '0': ('06dfb2004fdafd00bf40bf40ef108f70ef107f80df108f60af50bf404fdafc0106dfb200',
+          '02bfe7000cfadf503fc03fc06f900fe07f800ef05f900fe03fc04fb00cfbdf5002bfd600'),
+    '1': ('16bf90003fff9000129f9000008f9000008f9000008f9000008f90005acfda308fffff40',
+          '038ef1000bfff100022ff100000ff100000ff100000ff100000ff1000aaffa800fffffc0'),
+    '2': ('3bee9101ceadfa012302fe011102fd01100bf701009fc00108fd10009ffbab50ffffff70',
+          '07dec5005fcaff2004009f600000af500004fd10002ef50002df70003efeaba07fffffe0'),
+    '3': ('3bfea2009facfc001202ff100139fb0003ffd2000158fe103100cf50debcfe215cfeb400',
+          '07dfd6002edaef5003009f800024df4000aff8000036cf7204005fc46fcaef9019efd810'),
+    '4': ('003ffa0000cffa0006fafa001ee5fa009f65fa00ff8afd60ffffffb00005fa010005fa00',
+          '000bff30005fff3001decf3008f7cf302fd1cf30afb8efa2bffffff40000cf300000cf30'),
+    '5': ('4ffffe005fdbba006f8100006fffe5002a58ff200000cf504201df40eeadfc104ceea200',
+          '0bffff700cfbbb500df210000efffa100785cf9000005fc006006fc07fcbff5018efc500'),
+    '6': ('03bfe8112efbcc218f611001cfaff801efb6df40df206f70af608f603fe9ee2105cec400',
+          '007efc4008fdae601fd110005fcdfd306ff78fc05fa00ef02fd01fe00bfbbf91019ee910'),
+    '7': ('dfffff709bbbef400004f800000de100005f900000af500000ef200001ff000103fe0000',
+          '6fffffe04bbbcfb00000ce201106f800110df100013fc010106f9010009f801010af6010'),
+    '8': ('07dfc3005fc7ed008f50af104fd6ea0009fff4008f56ef30df008f70afa7ef3119eec500',
+          '03bee8000df8bf601fd03f800bf98f3002fffb102eb3bfa06f701fe03fe7afb005cee910'),
+    '9': ('19ee9101afbafb01ee00bf30df53df605fffcf7001429f500201ef208ebdf9014cfe8000',
+          '04cec5003fe9df407f704fa06fb37fd01cffcfe000342fd002008f902ddbfe2018efb300'),
+}

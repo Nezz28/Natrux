@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- New look on every page and theme: quieter colors with honey yellow as the only accent, a flat top bar with
+  Start / Pause / Stop and their keys, lists instead of boxes in boxes, switches drawn by Natrux (the window also
+  opens a little faster). Gather shows the whole game picture with the current step under it, and the bag is a
+  honeycomb cell that fills with honey.
+- The window adapts to its size: in full screen the cards go on two columns, in between the page stays in the
+  middle, and Gather gives the game picture all the room without empty bands and shows the last steps of the
+  macro. Stretching the window is also much smoother: only the page you see is redrawn.
+- Collect/Kill and Beesmas are sorted into groups with full rows: Honeystorm and the Winter Memory Match are no
+  longer alone at the bottom.
+- Looking for a planter that is gone, Natrux pressed E on whatever was nearby: Bee Bear, or the egg shop. The
+  dialogue or the shop stayed open, the camera was stuck there even after a reset, and the character then
+  walked anywhere (« Your hive isn't in view », « Cannon not found » again and again). It now reads the text
+  next to the E and ignores characters and shops, closes any dialogue or shop before a reset, no longer counts
+  a dialogue as a harvest, and forgets a planter it couldn't find 4 times in a row.
+- The installer also works on Debian, Ubuntu, Linux Mint, Arch and Manjaro, not only Fedora / Nobara, and the
+  messages about a missing package give your system's own command. Background mode needs gamescope, which
+  Debian and Ubuntu 24.04 don't have (or too old): Natrux then plays in the normal Roblox window.
+- Drift in the field, the main cause: the Haste icon was only recognised while its grey background was still
+  mostly full. Once it had drained, Haste ×10 was read as no Haste and every step was twice too long; and
+  the music note or the grey petals next to it could be taken for a Haste. Natrux now looks for the running
+  man himself, in his place in the icon, down to the last second of the buff. One late screen frame no
+  longer makes a whole walk use the normal speed either, and a yellow reflection is no longer a Haste+.
+- Walk back stopping short of the hive: when Haste ended on the way, Natrux still counted it for 2 seconds and
+  stopped too early. It now reads on the icon how much time is left.
+- Honey per hour: the game writes the honey counter in a slightly bigger font since Beesmas, and Natrux
+  could no longer read it most of the time. It knows both now. Buying something no longer drops the figure to 0
+  for the rest of the session, and an unreadable counter is tried again after 10 seconds.
+  The Discord report writes N/A instead of 0 when the counter was never read.
 - Beesmas 2026 (ready from the Test Realm):
   - The new bee window (Stats / Use Item tabs) is closed again when a click opens it by mistake.
   - Natrux never clicks the event button on the right edge of the screen (gingerbread and countdown).

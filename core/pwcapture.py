@@ -6,7 +6,7 @@ Fonctionnement :
 2. le portail donne un flux PipeWire, lu en continu par GStreamer (pipewiresrc → appsink) ;
 3. grab() renvoie instantanément la dernière image reçue.
 
-Paquets nécessaires (Fedora / Nobara) : python3-gobject, gstreamer1-plugins-base, pipewire-gstreamer.
+Paquets nécessaires (noms de Fedora, voir distro.py) : python3-gobject, gstreamer1-plugins-base, pipewire-gstreamer.
 """
 import os
 import secrets
@@ -14,6 +14,8 @@ import threading
 import time
 
 from PIL import Image
+
+from .distro import install_hint
 
 LABEL = "pipewire (Wayland)"
 
@@ -44,13 +46,13 @@ def deps():
             from gi.repository import Gst, Gio, GLib  # noqa: F401
             Gst.init(None)
             if Gst.ElementFactory.find("pipewiresrc") is None:
-                _deps = (False, "the pipewire-gstreamer package is missing")
+                _deps = (False, f"PipeWire capture is missing ({install_hint('pipewire-gstreamer')})")
             elif Gst.ElementFactory.find("videoconvert") is None or Gst.ElementFactory.find("appsink") is None:
-                _deps = (False, "the gstreamer1-plugins-base package is missing")
+                _deps = (False, f"GStreamer plugins are missing ({install_hint('gstreamer1-plugins-base')})")
             else:
                 _deps = (True, "")
         except (ImportError, ValueError) as exc:
-            _deps = (False, f"python3-gobject / GStreamer missing ({exc})")
+            _deps = (False, f"GStreamer for Python is missing ({install_hint('python3-gobject')}): {exc}")
     return _deps
 
 

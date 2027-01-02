@@ -315,8 +315,7 @@ def render(stats, a=None, b=None, version="", honey_source=""):
     # --- dernière heure
     box = (right[0], 30, right[1], 470)
     panel(d, box, "LAST HOUR")
-    ha, hb = stats.honey_at(a), stats.honey_at(b)
-    earned = (hb - ha) if ha is not None and hb is not None else None
+    earned = stats.earned_between(a, b)
     session_h = max(b - stats.start, 1) / 3600
     gained = stats.gained
     avg = gained / session_h if gained is not None and session_h >= 0.05 else None

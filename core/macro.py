@@ -558,8 +558,12 @@ class Engine(threading.Thread):
     def speed_correction(self):
         if not self.cfg.get("speed_correction", True) or not self.vision.available():
             return False
-        # capture trop lente (capture d'écran classique) : la correction ferait plus de mal que de bien
-        return getattr(self.vision, "last_grab_s", 0) < 0.12
+        # capture trop lente (capture d'écran classique) : la correction ferait plus de mal que de bien.
+        # Une image en retard de temps en temps ne compte pas : sinon toute la marche se faisait comme
+        # sans buffs, deux fois trop loin avec Haste ×10.
+        slow = (getattr(self.vision, "last_grab_s", 0) or 0) >= 0.12
+        self._slow_grabs = getattr(self, "_slow_grabs", 0) + 1 if slow else 0
+        return self._slow_grabs < 5
 
     def current_speed(self, haste_cap=0):
         base = max(float(self.cfg["move_speed"]), 1.0)
@@ -567,56 +571,56 @@ class Engine(threading.Thread):
             f = self.frame()
         except Exception:  # noqa: BLE001
             f = None
-        if f is None:
-            return base
+        if f is None:                           # pas d'image : la dernière vitesse connue, 2 s au plus
+            v, at = getattr(self, "_last_speed", (base, -9))
+            return v if self.clock - at < 2.0 else base
         top = self.vision.oy(f) + movespeed.AREA_TOP
         area = f[top:top + movespeed.AREA_H]
         if area.shape[0] < movespeed.AREA_H:
             return base
-        b = movespeed.buffs(area)
-        if b[0] == 0:
-            # fin de Haste : le fond gris clair de l'icône s'est vidé et la lecture de Natro ne la
-            # voit plus ; on cherche le dessin du bonhomme (≈ 5 ms, relu au plus 4 fois par seconde)
-            last_t, last_v = getattr(self, "_haste_fb", (-1.0, (0, False)))
-            if self.clock - last_t >= 0.25:
-                try:
-                    last_v = buffbar.haste(f, self.vision.oy(f))
-                except Exception:  # noqa: BLE001
-                    last_v = (0, False)
-                self._haste_fb = (self.clock, last_v)
-            if last_v[0] != 0:
-                b = (last_v[0], b[1] or last_v[1]) + tuple(b[2:])
-        if b[0] is None:
-            # Haste bien là mais nombre caché (chiffres de dégâts…) : on garde le dernier lu
-            seen = getattr(self, "_buff_seen", {}).get("haste")
-            b = (seen[1] if seen and self.clock - seen[0] < 10 else 1,) + tuple(b[1:])
-        # Le cadre gris clair « E … » (boutique, distributeur) ressemble à l'icône de haste :
-        # tant qu'il est affiché, on garde la haste lue juste avant.
-        try:
-            prompt = self.vision.e_prompt(f)
-        except Exception:  # noqa: BLE001
-            prompt = False
-        prev = getattr(self, "_last_buffs", None)
-        if prompt:
-            b = ((prev[0], prev[1]) if prev else (0, False)) + tuple(b[2:])
-        # L'icône est parfois cachée une image sur deux (chiffres de dégâts, effets) : la haste ne
-        # disparaît pas d'un coup dans le jeu, on garde donc la dernière lecture 2 s, et pareil
-        # pour l'ours (sinon la vitesse saute 49 → 29 → 49 à chaque seconde).
+        icons = movespeed.white_icons(area)
+        b = movespeed.buffs(area, icons)
         now = self.clock
         seen = getattr(self, "_buff_seen", {})
-        if b[0]:
-            seen["haste"] = (now, b[0], b[1])
-        elif "haste" in seen and now - seen["haste"][0] < 2.0:
-            b = (seen["haste"][1], seen["haste"][2]) + tuple(b[2:])
+        old = seen.get("haste")                 # (quand, piles, place de l'icône, secondes restantes)
+        at = next((x for x, kind, _n in icons if kind == "haste"), None)
+        if at is not None:
+            if b[0] is None:                    # nombre caché : le dernier lu
+                b = (old[1] if old and now - old[0] < 10 else 1,) + tuple(b[1:])
+            seen["haste"] = (now, b[0], at, movespeed.haste_left(area, at))
+        elif old:
+            # Icône cachée un instant (chiffres de dégâts), ou par un bouton « E … » (planteur, boutique) :
+            # on garde les piles, mais jamais au-delà de la fin de la Haste. Sinon, quand elle finissait
+            # pendant un trajet, on marchait 2 s à 29 en se croyant à 58, et on s'arrêtait trop tôt.
+            hidden = old[2] + movespeed.ICON > f.shape[1] // 2 - 190 and self.e_shown(f)
+            if now - old[0] < min(20.0 if hidden else 2.0, old[3]):
+                b = (old[1],) + tuple(b[1:])
+            else:
+                seen.pop("haste")
+        # ours : vu deux fois de suite (un reflet ne compte pas), puis gardé une demi-seconde
         if b[3]:
-            seen["bear"] = now
-        elif "bear" in seen and now - seen["bear"] < 2.0:
+            real = now - seen.get("bear_try", -9) < 0.5 or now - seen.get("bear", -9) < 0.5
+            seen["bear_try"] = now
+            if real:
+                seen["bear"] = now
+            else:
+                b = tuple(b[:3]) + (False,) + tuple(b[4:])
+        elif now - seen.get("bear", -9) < 0.5:
             b = tuple(b[:3]) + (True,) + tuple(b[4:])
         self._buff_seen = seen
         self._last_buffs = b
         v = movespeed.speed(base, b, haste_cap)
+        self._last_speed = (v, now)
+        movespeed.trace(now, icons, b, v, getattr(self.vision, "last_grab_s", 0) or 0, area)
         self._note_speed(b, v, area)
         return v
+
+    def e_shown(self, f):
+        """Un bouton « E … » est affiché en haut de l'écran (il cache les icônes de buffs du milieu)."""
+        try:
+            return bool(self.vision.e_prompt(f))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _note_speed(self, b, v, area):
         """Dit dans le journal quand les buffs de vitesse changent (au plus toutes les 5 s),
@@ -1044,6 +1048,43 @@ class Engine(threading.Thread):
             closed = True
         return closed
 
+    def leave_talk(self):
+        """Dialogue d'un personnage ou boutique resté ouvert : la caméra y est bloquée, même après un reset,
+        et on marche n'importe où sans rien voir (Bee Bear et la boutique d'œufs, 30 décembre 2026).
+        On passe le dialogue, on quitte la boutique. True si quelque chose était ouvert."""
+        if not self.vision.available():
+            return False
+        talk = shop = False
+        for _ in range(80):
+            f = self.frame()
+            pos = None if f is None else self.vision.dialogue(f)
+            if pos is None:
+                if not talk:
+                    break
+                self.wait(0.4)                          # la bulle suivante met un instant à s'afficher
+                f = self.frame()
+                pos = None if f is None else self.vision.dialogue(f)
+                if pos is None:
+                    break
+            if not talk:
+                self.log("A character's dialogue was open: closing it.")
+                talk = True
+            self.click_at(*pos)
+            self.wait(0.15)
+        for _ in range(3):
+            f = self.frame()
+            if (f is None or not self.vision.e_prompt(f) or self.vision.at_hive(f)
+                    or "leave" not in self.vision.e_text(f)):
+                break
+            if not shop:
+                self.log("A shop was open: leaving it.")
+                shop = True
+            self.tap("interact", 0.1)
+            self.wait(1)
+        if talk:
+            self.mouse_move(350, self.vision.oy(self.frame()) + 100)
+        return talk or shop
+
     def reset_character(self, convert=True, force=False):
         """nm_Reset : Échap + R + Entrée, attente, orientation de la caméra (+ conversion).
         Comme Natro : rien à faire si on est déjà devant sa ruche (hive_confirmed)."""
@@ -1057,6 +1098,7 @@ class Engine(threading.Thread):
             return
         self.spend("resets")
         for attempt in range(3):
+            self.leave_talk()
             self.log("Resetting character.")
             self.press_reset()
             if not self.vision.available():
@@ -1238,7 +1280,10 @@ class Engine(threading.Thread):
                     self._honey_t = time.time()
                     try:
                         from PIL import Image
-                        self.stats.add_honey(report.read_honey(Image.fromarray(f.clip(0, 255).astype("uint8"))))
+                        v = report.read_honey(Image.fromarray(f.clip(0, 255).astype("uint8")))
+                        self.stats.add_honey(v)
+                        if v is None:                    # illisible à cet instant : on réessaie dans 10 s
+                            self._honey_t -= 50
                     except Exception:  # noqa: BLE001
                         pass
             # rapport horaire, à l'heure pile (comme Natro), si la session a au moins 10 min

@@ -376,7 +376,8 @@ class QuestManager:
             # Le nom n'est pas lu (sans tesseract, les titres de Natro ne collent pas sous Sober).
             # On sait quand même qu'il y a une quête : on lit ses barres, une par une.
             from . import report
-            hint = "" if report.ocr_available() else " Install tesseract (sudo dnf install tesseract) so Natrux can read it."
+            from .distro import install_hint
+            hint = "" if report.ocr_available() else f" Install tesseract ({install_hint('tesseract')}) so Natrux can read it."
             self.e.warn_once("qname" + giver, f"{GIVERS[giver][0]}: quest name not recognized, reading its bars only.{hint}")
             self.e.debug_shot(f"quest_{giver}")
             out, y = [], start

@@ -4,7 +4,7 @@
 
 > **Unofficial project**, not made or supported by the NatroTeam. Made by Nezz27, with Claude (Anthropic).
 
-A Bee Swarm Simulator macro for **Nobara / Fedora**, with Roblox running through **Sober**.
+A Bee Swarm Simulator macro for **Linux**, with Roblox running through **Sober**.
 It reuses **Natro Macro's paths, patterns and logic** directly, with its own interface, and can
 play in the background while you use your PC.
 
@@ -22,7 +22,15 @@ play in the background while you use your PC.
 
 ## Installation
 
-Needs Nobara / Fedora, [Sober](https://sober.vinegarhq.org) and git (`sudo dnf install git`).
+Needs [Sober](https://sober.vinegarhq.org) and git (`sudo dnf install git`, `sudo apt install git` or
+`sudo pacman -S git`). The installer knows these systems and their variants:
+
+| System | Background mode |
+|---|---|
+| Fedora, Nobara (what Natrux is played and tested on) | yes |
+| Arch, Manjaro | yes |
+| Ubuntu 25.10 and later | yes |
+| Debian, Ubuntu 24.04, Linux Mint 22 | no: gamescope is missing or too old, so Roblox stays in front |
 
 ```bash
 git clone https://github.com/Nezz28/Natrux.git

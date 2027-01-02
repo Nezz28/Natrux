@@ -487,6 +487,39 @@ class Vision:
         W = f.shape[1]
         return find(self.sub(f, W // 2 - 200, self.oy(f) + 36, 400, 120), template("e_button"), 2) is not None
 
+    def e_label(self, f):
+        """Pixels blancs du texte à droite du bouton E (« Talk to Bee Bear », « Leave Shop »…), ou None.
+        Le bandeau est centré : son bord droit est aussi loin du milieu que le bord gauche du E."""
+        W, oy = f.shape[1], self.oy(f)
+        pos = find(self.sub(f, W // 2 - 200, oy + 36, 400, 120), template("e_button"), 2)
+        if pos is None:
+            return None
+        x, y = W // 2 - 200 + pos[0] + 68, oy + 36 + pos[1]
+        a = self.sub(f, x, y, max(W - 2 * x + 68, 120), 60)[..., :3]
+        return a.min(axis=2) > 200
+
+    def e_text(self, f):
+        """Texte écrit à droite du bouton E, en minuscules ("" sans bouton, sans texte ou sans tesseract)."""
+        from .report import ocr_text
+        m = self.e_label(f)
+        if m is None or not m.any():
+            return ""
+        img = np.pad(np.where(m, 0, 255).astype("uint8"), 12, constant_values=255)
+        return " ".join(ocr_text(Image.fromarray(img), 7).lower().split())
+
+    def dialogue(self, f):
+        """Bulle bleue d'un personnage (« Click to continue ») : endroit où cliquer, ou None. L'image et la
+        zone de Natro, et en plus un cadre bleu foncé large : l'image seule est toute petite."""
+        H, W = f.shape[:2]
+        t, top = template("quests/dialog"), 2 * H // 3
+        pos = find(self.sub(f, W // 2 - 50, top, 100, H // 3), t, 10, last=True)
+        if pos is None:
+            return None
+        dark = np.abs(f[top:, W // 4:3 * W // 4, :3].astype(int) - t.pc.min(axis=0)).max(axis=2) <= 12
+        if int((dark.sum(axis=1) > 200).sum()) < 20:
+            return None
+        return W // 2, top + pos[1] - 15
+
     def cooldown_banner(self, f):
         """Bandeau rouge « Use the … (58:27) » : on est au bon endroit, mais ce n'est pas encore prêt."""
         a = self.sub(f, f.shape[1] // 2 - 60, self.oy(f) + 42, 120, 8)[..., :3].astype(int)
